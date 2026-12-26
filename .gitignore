@@ -1,0 +1,6 @@
+target/
+project/project/
+bin/
+.bsp/
+.idea/
+compare.py
