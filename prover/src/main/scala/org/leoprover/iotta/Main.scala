@@ -1,9 +1,12 @@
-package net.aurelee.iotta
+package org.leoprover.iotta
 
+import java.util.concurrent.{Executors, TimeUnit}
 import scala.io.Source
 import scala.util.Using
-import java.util.concurrent.{Executors, TimeUnit}
 import leo.modules.input.TPTPParser
+import org.leoprover.iotta.NXFInputProcessing.Unsupported
+import org.leoprover.iotta.tstp.TSTP
+import org.leoprover.iotta.prover.Prover
 
 object Main:
   private val usage = "Usage: iotta [--strategy age-size] [--sos|--no-sos] [--proof] [--timeout SECONDS] FILE|-"
@@ -42,13 +45,13 @@ object Main:
           if remaining.nonEmpty then sys.exit(124)
         }
         timer.schedule(expire, (seconds * 1e9).toLong, TimeUnit.NANOSECONDS)
-      val p = if file == "-" then Nxf.read(Source.fromInputStream(System.in, "UTF-8"))
-              else Using.resource(Source.fromFile(file,"UTF-8"))(Nxf.read)
+      val p = if file == "-" then NXFInputProcessing.apply(Source.fromInputStream(System.in, "UTF-8"))
+              else Using.resource(Source.fromFile(file,"UTF-8"))(NXFInputProcessing.apply)
       lock.synchronized { remaining = p.goals.map(g => s"$label#${g.name}") }
       for goal <- p.goals do
         val result = Prover.decide(p, goal, sos)
         val status = if result.isDefined then "Theorem" else "CounterSatisfiable"
-        val block = result.filter(_ => proofs).map(Tstp.render(p, goal, _, label))
+        val block = result.filter(_ => proofs).map(TSTP.apply(p, goal, _, label))
         lock.synchronized {
           println(s"% SZS status $status for ${remaining.head}")
           block.foreach(println)

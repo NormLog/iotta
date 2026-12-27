@@ -1,4 +1,6 @@
-package net.aurelee.iotta
+package org.leoprover.iotta.prover
+
+import org.leoprover.iotta.*
 
 import scala.collection.mutable
 
@@ -18,7 +20,7 @@ object Prover:
       case OutputMode.Skeptical(constraints) => Constrained(problem, goal, sos).skeptical(constraints)
 
 private class SplitSearch(p: Problem, query: Formula, querySource: String, sos: Boolean, indexed: Boolean):
-  private val cnf = Clausifier()
+  private val cnf = Clausification()
   private val empty = Set.empty[Int]
   private val logic = p.logic.value
   private var steps = Vector.empty[Step]
@@ -42,7 +44,7 @@ private class SplitSearch(p: Problem, query: Formula, querySource: String, sos: 
     if closed.add(step.support) then
       val root = record(step)
       terminals.enqueue(Refutation(steps, root, witness,
-        p.norms.size, cnf.atoms.keys.toVector))
+        p.norms.size, cnf.atomNames))
 
   private def offer(s: Split, rule: Rule, parents: Vector[Int], source: Option[String],
                     support: Set[Int]): Option[Int] =
@@ -67,7 +69,7 @@ private class SplitSearch(p: Problem, query: Formula, querySource: String, sos: 
         witnesses(support) = i
         justifications.values.foreach(admit(_, i))
       if s.guard.isEmpty && closed.add(support) then
-        terminals.enqueue(Refutation(steps, i, i, p.norms.size, cnf.atoms.keys.toVector))
+        terminals.enqueue(Refutation(steps, i, i, p.norms.size, cnf.atomNames))
     if !active && !s.input then pendingOutput += 1
     if !active || s.guard.nonEmpty then pending += i
     Some(i)

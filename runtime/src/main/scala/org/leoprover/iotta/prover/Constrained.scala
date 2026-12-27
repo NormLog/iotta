@@ -1,4 +1,7 @@
-package net.aurelee.iotta
+package org.leoprover.iotta.prover
+
+import org.leoprover.iotta.prover.SplitSearch
+import org.leoprover.iotta.*
 
 import scala.collection.mutable
 

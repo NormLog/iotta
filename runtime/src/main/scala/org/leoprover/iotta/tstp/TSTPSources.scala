@@ -1,19 +1,24 @@
-package net.aurelee.iotta
+package org.leoprover.iotta.tstp
 
-private class ProofSources(p: Problem, goal: Annotated[Formula], file: String):
+import org.leoprover.iotta.prover.Rule
+import org.leoprover.iotta.{Annotated, Formula, Problem}
+
+protected[tstp] class TSTPSources(p: Problem, goal: Annotated[Formula], file: String):
   private val entries = Vector(p.logic -> "logic") ++ p.norms.map(_ -> "axiom") ++
     p.inputs.map(_ -> "hypothesis") :+ (goal -> "conjecture")
-  private val ids = entries.zipWithIndex.map { case ((e, role), i) => (role, e.name) -> s"src_$i" }.toMap
-  val logic = ids(("logic", p.logic.name))
-  val conjecture = ids(("conjecture", goal.name))
-  def input(n: String) = ids(("hypothesis", n))
-  def norm(n: String) = ids(("axiom", n))
-  def source(rule: Rule, n: String) = rule match
+  private val ids: Map[(String, String), String] = entries.zipWithIndex.map { case ((e, role), i) => (role, e.name) -> s"src_$i" }.toMap
+  
+  val logic: String = ids(("logic", p.logic.name))
+  val conjecture: String = ids(("conjecture", goal.name))
+  
+  def input(n: String): String = ids(("hypothesis", n))
+  def norm(n: String): String = ids(("axiom", n))
+  def source(rule: Rule, n: String): String = rule match
     case Rule.Input | Rule.ThroughputInput => input(n)
     case Rule.DeniedGoal => conjecture
     case _ => norm(n)
 
-  val prefix: String = Iterator.iterate("io_")(_ + "x_").find(pre => !entries.exists(_._1.text.contains(pre))).get
+  
 
   def declarations(used: Set[String]): Vector[String] =
     def quote(s: String) = "'" + s.replace("\\","\\\\").replace("'","\\'") + "'"

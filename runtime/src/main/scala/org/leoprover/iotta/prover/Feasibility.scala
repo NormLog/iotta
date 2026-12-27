@@ -1,6 +1,7 @@
-package net.aurelee.iotta
+package org.leoprover.iotta.prover
 
-import Formula.*
+import org.leoprover.iotta.Formula.*
+import org.leoprover.iotta.{Clausification, Formula, OutputMode, Problem}
 
 /** Norm indices start at one. A valuation lists its true atoms, with all others false. */
 case class Feasibility(retained: Set[Int], selected: Set[Int], output: Set[String],
@@ -43,7 +44,7 @@ object Feasibility:
     output +: tests
 
   private def model(fs: Vector[Formula]): Option[Set[String]] =
-    val converter = Clausifier()
+    val converter = Clausification()
     val clauses = fs.iterator.flatMap(converter.cnf(_, false)).toSet
     def search(rest: Set[Set[Int]], positive: Set[Int]): Option[Set[Int]] =
       if rest.isEmpty then Some(positive)
@@ -55,7 +56,7 @@ object Feasibility:
           search(rest.collect { case c if !c(l) => c - (-l) }, if l > 0 then positive + l else positive)
         val first = assign(lit)
         if shortest.size == 1 then first else first.orElse(assign(-lit))
-    search(clauses, Set.empty).map(v => converter.atoms.collect { case (n, i) if v(i) => n }.toSet)
+    search(clauses, Set.empty).map(v => converter.atomNames.iterator.zipWithIndex.collect { case (n, i) if v(i + 1) => n }.toSet)
 
   private def checkSelection(p: Problem, retained: Set[Int], selected: Set[Int]): Option[Feasibility] =
     val valuations = Vector.newBuilder[Set[String]]

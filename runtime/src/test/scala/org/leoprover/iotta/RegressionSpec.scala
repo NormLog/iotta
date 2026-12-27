@@ -1,7 +1,10 @@
-package net.aurelee.iotta
+package org.leoprover.iotta
 
 import leo.modules.input.TPTPParser
+import org.leoprover.iotta.tstp.TSTP
+import org.leoprover.iotta.prover.{CredulousProof, Feasibility, Prover, Rule, SkepticalProof}
 import org.scalatest.funsuite.AnyFunSuite
+
 import scala.io.Source
 import scala.util.Using
 
@@ -9,7 +12,7 @@ class RegressionSpec extends AnyFunSuite:
   private def problem(operator: Int, body: String, throughput: Boolean = false): Problem =
     val declaration = "tff(l,logic,$$iol == [$$operator == $$out" + operator +
       ", $$throughput == $" + throughput + "])."
-    Using.resource(Source.fromString(declaration + "\n" + body))(Nxf.read)
+    Using.resource(Source.fromString(declaration + "\n" + body))(NXFInputProcessing.apply)
 
   private def check(p: Problem, expected: Boolean): Unit =
     for sos <- Seq(true, false) do
@@ -17,7 +20,7 @@ class RegressionSpec extends AnyFunSuite:
       val proof = Prover.prove(p, goal, sos)
       assert(proof.nonEmpty == expected)
       proof.foreach { result =>
-        val text = Tstp.render(p, goal, result, "example.p")
+        val text = TSTP.unconstrained(p, goal, result, "example.p")
         val parsed = Using.resource(Source.fromString(text))(s => TPTPParser.problem(s))
         assert(parsed.formulas.last.pretty.contains("$false"))
       }
@@ -47,12 +50,12 @@ class RegressionSpec extends AnyFunSuite:
   private def constrained(body: String, constraint: String, mode: String, op: Int = 1, through: Boolean = false) =
     val decl = "tff(l,logic,$$iol == [$$constrained == $$" + mode + ", $$constraints == [" +
       constraint + "], $$operator == $$out" + op + ", $$throughput == $" + through + "])."
-    Using.resource(Source.fromString(decl + body))(Nxf.read)
+    Using.resource(Source.fromString(decl + body))(NXFInputProcessing.apply)
 
   test("logic records the operator, throughput and mode independently of option order"):
     def read(options: String): Logic =
       val text = "tff(l,logic,$$iol == [$$operator == $$out3" + options + "]). tff(g,conjecture,p)."
-      Using.resource(Source.fromString(text))(Nxf.read).logic.value
+      Using.resource(Source.fromString(text))(NXFInputProcessing.apply).logic.value
     assert(read("") == Logic(OutOperator.Out3, false, OutputMode.Unconstrained))
     assert(read(",$$constrained == $$credulous").mode == OutputMode.Credulous(Vector.empty))
     assert(read(",$$constraints == [],$$constrained == $$skeptical").mode == OutputMode.Skeptical(Vector.empty))
@@ -66,7 +69,7 @@ class RegressionSpec extends AnyFunSuite:
     for sos <- Seq(true, false) do
       val proof = Prover.prove(p, p.goals.head, sos).get
       assert(proof.steps.exists(_.rule == Rule.CaseResolution))
-      assert(Tstp.render(p, p.goals.head, proof, "case.p").contains("inference(iotta_case_resolution,"))
+      assert(TSTP.unconstrained(p, p.goals.head, proof, "case.p").contains("inference(iotta_case_resolution,"))
 
   test("credulous admission keeps incomparable witnesses and their norm supports"):
     val body = """tff(n,axiom,{$$norm} @ ($true,p & q)).
@@ -91,7 +94,7 @@ class RegressionSpec extends AnyFunSuite:
       "~p", "skeptical")
     for sos <- Seq(true, false) do
       val r = Prover.decide(p, p.goals.head, sos).get.asInstanceOf[SkepticalProof]
-      val block = Tstp.render(p, p.goals.head, r, "example.p")
+      val block = TSTP.apply(p, p.goals.head, r, "example.p")
       for rule <- Seq("iotta_conflict", "iotta_extend", "iotta_deny,") do assert(block.contains(rule))
       assert(r.steps(r.root).clause.isEmpty)
 

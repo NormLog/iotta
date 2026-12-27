@@ -1,10 +1,12 @@
-package net.aurelee.iotta
+package org.leoprover.iotta
 
 import java.nio.file.{Files, Path}
 import scala.io.Source
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 import leo.modules.input.TPTPParser
+import org.leoprover.iotta.tstp.TSTP
+import org.leoprover.iotta.prover.{BooleanRule, CredulousProof, Prover, Refutation, Rule, SkepticalProof}
 
 /** Run a family of the annotated AI Act NXF problems in both search modes. */
 object BenchmarkCheck:
@@ -47,7 +49,7 @@ object BenchmarkCheck:
       val header = text.linesIterator.find(_.startsWith("% Expected:")).get
       val expected = """(\w+)=(Theorem|CounterSatisfiable)""".r.findAllMatchIn(header)
         .map(m => m.group(1) -> m.group(2)).toMap
-      val p = Using.resource(Source.fromString(text))(Nxf.read)
+      val p = Using.resource(Source.fromString(text))(NXFInputProcessing.apply)
       require(expected.keySet == p.goals.map(_.name).toSet, path.toString)
       for goal <- p.goals; sos <- Vector(true, false) do
         val proof = Prover.decide(p, goal, sos)
@@ -74,7 +76,7 @@ object BenchmarkCheck:
                   require(step.clause == t.support.map(-_))
               require(s.steps(s.root).clause.isEmpty)
             case _: Refutation => ()
-          val block = Tstp.render(p, goal, result, path.toString)
+          val block = TSTP.apply(p, goal, result, path.toString)
           val parsed = Using.resource(Source.fromString(block))(s => TPTPParser.problem(s))
           require(parsed.formulas.last.pretty.contains("$false"))
           proofs += 1

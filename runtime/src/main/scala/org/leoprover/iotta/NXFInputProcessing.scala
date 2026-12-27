@@ -1,16 +1,53 @@
-package net.aurelee.iotta
+package org.leoprover.iotta
+
+import scala.collection.mutable
+import scala.io.Source
 
 import leo.datastructures.TPTP
 import leo.datastructures.TPTP.TFF
 import leo.modules.input.TPTPParser
-import scala.collection.mutable
-import scala.io.Source
 
-class Unsupported(message: String) extends IllegalArgumentException(message)
+import Formula.*
 
-object Nxf:
-  import Formula.*
-  private def formula(f: TFF.Formula): Formula = f match
+object NXFInputProcessing {
+
+  final class Unsupported(message: String) extends IllegalArgumentException(message)
+
+  final def apply(source: Source): Problem = {
+    val norms = Vector.newBuilder[Annotated[(Formula, Formula)]]
+    val inputs = Vector.newBuilder[Annotated[Formula]]
+    val goals = Vector.newBuilder[Annotated[Formula]]
+    val names = mutable.Set.empty[(String, String)]
+    var logic = Option.empty[Annotated[Logic]]
+    
+    TPTPParser.foreachEntry(source) {
+      case TPTP.CommentEntry(_) => ()
+      case TPTP.IncludeEntry(_, _) => throw Unsupported("Includes are unsupported")
+      case TPTP.FormulaEntry(entry) =>
+        require(names.add((entry.role, entry.name)), s"Duplicate ${entry.role} name: ${entry.name}")
+        entry match
+          case TPTP.TFFAnnotated(name, role, TFF.Logical(f), _) =>
+            role match
+              case "logic" =>
+                require(logic.isEmpty, "Multiple logic declarations")
+                logic = Some(Annotated(name, f.pretty, readLogic(f)))
+              case "axiom" => f match
+                case TFF.NonclassicalPolyaryFormula(TFF.NonclassicalLongOperator("$$norm", None, Seq()), Seq(a, x)) =>
+                  norms += Annotated(name, f.pretty, (formula(a), formula(x)))
+                case _ => throw Unsupported("Expected a norm")
+              case "hypothesis" => inputs += Annotated(name, f.pretty, formula(f))
+              case "conjecture" => goals += Annotated(name, f.pretty, formula(f))
+              case _ => throw Unsupported(s"Unsupported role $role")
+          case TPTP.TFFAnnotated(_, "type", TFF.Typing(_, typ), _) if typ.pretty == "$o" => ()
+          case _ => throw Unsupported("Expected propositional NXF")
+    }
+    val queries = goals.result()
+    require(queries.nonEmpty, "Expected at least one conjecture")
+    Problem(logic.getOrElse(throw IllegalArgumentException("Expected a logic declaration")),
+      norms.result(), inputs.result(), queries)
+  }
+
+  final def formula(f: TFF.Formula): Formula = f match {
     case TFF.AtomicFormula("$true", Seq()) => Const(true)
     case TFF.AtomicFormula("$false", Seq()) => Const(false)
     case TFF.AtomicFormula(a, Seq()) if !a.startsWith("$") => Atom(a)
@@ -29,8 +66,9 @@ object Nxf:
           val iff = And(Or(Not(x), y), Or(Not(y), x))
           if op == TFF.<=> then iff else Not(iff)
     case _ => throw Unsupported(s"Expected propositional formula: ${f.pretty}")
+  }
 
-  private def readLogic(f: TFF.Formula): Logic = f match
+  final def readLogic(f: TFF.Formula): Logic = f match {
     case TFF.MetaIdentity(TFF.AtomicTerm("$$iol", Seq()), TFF.Tuple(opts)) =>
       val seen = mutable.Set.empty[String]
       var operator = Option.empty[OutOperator]
@@ -62,35 +100,5 @@ object Nxf:
       val mode = constrained.fold[OutputMode](OutputMode.Unconstrained)(build => build(constraints))
       Logic(operator.getOrElse(throw IllegalArgumentException("Expected an operator")), throughput, mode)
     case _ => throw Unsupported("Expected $$iol declaration")
-
-  def read(source: Source): Problem =
-    val norms = Vector.newBuilder[Annotated[(Formula, Formula)]]
-    val inputs = Vector.newBuilder[Annotated[Formula]]
-    val goals = Vector.newBuilder[Annotated[Formula]]
-    val names = mutable.Set.empty[(String, String)]
-    var logic = Option.empty[Annotated[Logic]]
-    TPTPParser.foreachEntry(source) {
-      case TPTP.CommentEntry(_) => ()
-      case TPTP.IncludeEntry(_, _) => throw Unsupported("Includes are unsupported")
-      case TPTP.FormulaEntry(entry) =>
-        require(names.add((entry.role, entry.name)), s"Duplicate ${entry.role} name: ${entry.name}")
-        entry match
-          case TPTP.TFFAnnotated(name, role, TFF.Logical(f), _) =>
-            role match
-              case "logic" =>
-                require(logic.isEmpty, "Multiple logic declarations")
-                logic = Some(Annotated(name, f.pretty, readLogic(f)))
-              case "axiom" => f match
-                case TFF.NonclassicalPolyaryFormula(TFF.NonclassicalLongOperator("$$norm", None, Seq()), Seq(a, x)) =>
-                  norms += Annotated(name, f.pretty, (formula(a), formula(x)))
-                case _ => throw Unsupported("Expected a norm")
-              case "hypothesis" => inputs += Annotated(name, f.pretty, formula(f))
-              case "conjecture" => goals += Annotated(name, f.pretty, formula(f))
-              case _ => throw Unsupported(s"Unsupported role $role")
-          case TPTP.TFFAnnotated(_, "type", TFF.Typing(_, typ), _) if typ.pretty == "$o" => ()
-          case _ => throw Unsupported("Expected propositional NXF")
-    }
-    val queries = goals.result()
-    require(queries.nonEmpty, "Expected at least one conjecture")
-    Problem(logic.getOrElse(throw IllegalArgumentException("Expected a logic declaration")),
-      norms.result(), inputs.result(), queries)
+  }
+}
