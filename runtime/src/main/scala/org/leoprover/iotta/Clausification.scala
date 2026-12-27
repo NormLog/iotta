@@ -36,6 +36,12 @@ final class Clausification {
       case Not(a) => toCNF(a, !neg)
       case And(a, b) => merge(a, b, true)
       case Or(a, b) => merge(a, b, false)
+      case Implies(a, b) => merge(Not(a), b, conjunction = false)
+      case ReverseImplies(a, b) => merge(Not(b), a, conjunction = false)
+      case Iff(a, b) => merge(Implies(a, b), Implies(b, a), conjunction = true)
+      case Xor(a, b) => toCNF(Iff(a, b), !neg)
+      case Nand(a, b) => toCNF(And(a, b), !neg)
+      case Nor(a, b) => toCNF(Or(a, b), !neg)
     }
   }
 }

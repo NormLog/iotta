@@ -124,7 +124,7 @@ class RegressionSpec extends AnyFunSuite {
       assert(Prover.prove(p.theory, p.goals.head, sos).isDefined == (mode == "skeptical"))
       val feasible = constrained("tff(g,conjecture,p).", "", mode, op, through)
       assert(Prover.prove(feasible.theory, feasible.goals.head, sos).isEmpty)
-      val tautology = Annotated("g", "$true", Formula.Const(true))
+      val tautology = Annotated("g", Formula.Const(true))
       assert(Prover.prove(feasible.theory, tautology, sos).isDefined)
     }
   }
@@ -157,8 +157,8 @@ class RegressionSpec extends AnyFunSuite {
   test("a theory without conjectures accepts independent queries") {
     val p = problem(1, "tff(n,axiom,{$$norm} @ ($true,p)).")
     assert(p.goals.isEmpty)
-    val positive = Annotated[Formula]("g1", "p", Formula.Atom("p"))
-    val negative = Annotated[Formula]("g2", "q", Formula.Atom("q"))
+    val positive = Annotated("g1", Formula.Atom("p"))
+    val negative = Annotated("g2", Formula.Atom("q"))
     assert(Prover.prove(p.theory, positive).nonEmpty)
     assert(Prover.prove(p.theory, negative).isEmpty)
   }
@@ -166,7 +166,7 @@ class RegressionSpec extends AnyFunSuite {
   test("an external goal has fresh proof symbols and no spurious file reference") {
     val p = problem(1, "tff(g,conjecture,a).")
     val atom = Formula.Atom("io_out_1")
-    val goal = Annotated[Formula]("g", "(io_out_1 | ~io_out_1)", Formula.Or(atom, Formula.Not(atom)))
+    val goal = Annotated("g", Formula.Or(atom, Formula.Not(atom)))
     val text = TSTP(p, goal, Prover.prove(p.theory, goal).get, "input.p")
     assert(text.contains("io_x_out_1"))
     assert(!text.contains("file('input.p',g)"))

@@ -60,9 +60,8 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
     }
   }
 
-  private def seedNorm(norm: Annotated[(Formula, Formula)], i: NormIndex): Unit = {
+  private def seedNorm(norm: Annotated[Norm], i: NormIndex): Unit = {
     val support = if (indexed) Set(i) else Set.empty[NormIndex]
-    val (body, head) = norm.value
 
     def sources(f: Formula, side: Side): Vector[StepIndex] = {
       val input = side == Side.In
@@ -73,8 +72,8 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
       }
     }
 
-    val heads = sources(head, Side.Out)
-    val bodies = sources(body, Side.In)
+    val heads = sources(norm.value.head, Side.Out)
+    val bodies = sources(norm.value.body, Side.In)
     if (logic.operator.reuse) {
       for (h <- heads) {
         offer(steps(h).split.copy(side = Side.In), Rule.Reuse, Vector(h), support = support)

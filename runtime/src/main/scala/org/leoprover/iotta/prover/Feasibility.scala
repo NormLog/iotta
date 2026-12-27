@@ -22,6 +22,12 @@ case class Feasibility(retained: Set[NormIndex], selected: Set[NormIndex], outpu
       case Not(a) => !eval(a, v)
       case And(a, b) => eval(a, v) && eval(b, v)
       case Or(a, b) => eval(a, v) || eval(b, v)
+      case Implies(a, b) => !eval(a, v) || eval(b, v)
+      case ReverseImplies(a, b) => !eval(b, v) || eval(a, v)
+      case Iff(a, b) => eval(a, v) == eval(b, v)
+      case Xor(a, b) => eval(a, v) != eval(b, v)
+      case Nand(a, b) => !(eval(a, v) && eval(b, v))
+      case Nor(a, b) => !(eval(a, v) || eval(b, v))
     }
     checks.size == valuations.size && checks.zip(valuations).forall((fs, v) => fs.forall(eval(_, v)))
   }
@@ -34,9 +40,9 @@ object Feasibility {
     */
   private def conditions(theory: Theory, retained: Set[NormIndex],
                          selected: Set[NormIndex]): Vector[Vector[Formula]] = {
-    def norm(i: NormIndex): (Formula, Formula) = theory.norms(i - 1).value
+    def norm(i: NormIndex): Norm = theory.norms(i - 1).value
     val input = theory.inputs.map(_.value)
-    val heads = selected.toVector.sorted.map(i => norm(i)._2)
+    val heads = selected.toVector.sorted.map(i => norm(i).head)
     val logic = theory.logic.value
     val constraints = logic.mode match {
       case OutputMode.Unconstrained => Vector.empty
@@ -46,12 +52,12 @@ object Feasibility {
     val background = if (logic.throughput) input else Vector.empty
     val material = if (logic.operator.cases && logic.throughput) {
       retained.toVector.sorted.map { i =>
-        val (body, head) = norm(i)
-        Or(Not(body), head)
+        val n = norm(i)
+        Implies(n.body, n.head)
       }
     } else Vector.empty
     val output = background ++ material ++ heads ++ constraints
-    val omitted = (retained -- selected).toVector.sorted.map(i => Not(norm(i)._1))
+    val omitted = (retained -- selected).toVector.sorted.map(i => Not(norm(i).body))
     val context = if (logic.operator.reuse) input ++ heads else input
     val tests = if (omitted.isEmpty) Vector.empty
                 else if (logic.operator.cases) Vector(context ++ omitted)

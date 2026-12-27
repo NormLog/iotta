@@ -22,7 +22,8 @@ object TSTP {
   private def freshPrefix(problem: Problem, goal: Annotated[Formula]): String = {
     val theory = problem.theory
     val entries = Vector(theory.logic) ++ theory.norms ++ theory.inputs ++ problem.goals :+ goal
-    Iterator.iterate("io_")(_ + "x_").find(pre => !entries.exists(_.text.contains(pre))).get
+    val texts = entries.map(_.value.pretty)
+    Iterator.iterate("io_")(_ + "x_").find(pre => !texts.exists(_.contains(pre))).get
   }
 
   /** Escape a TPTP single-quoted atom. */
@@ -56,7 +57,7 @@ object TSTP {
         step.source.map(sources.source(step.rule, _))
       }.toSet ++ Set(sources.logic, sources.conjecture)
       out ++= sources.declarations(used)
-      out += s"tff(denial,negated_conjecture,~ (${goal.text}),inference(negate_conjecture,[status(cth)],[${sources.conjecture}]))."
+      out += s"tff(denial,negated_conjecture,~ (${goal.value.pretty}),inference(negate_conjecture,[status(cth)],[${sources.conjecture}]))."
       for ((atom, index) <- proof.atoms.zipWithIndex) {
         out += s"% ${prefix}in_${index + 1} and ${prefix}out_${index + 1} represent $atom"
       }

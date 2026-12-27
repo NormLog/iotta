@@ -17,7 +17,7 @@ object NXFInputProcessing {
 
   /** Parse all declarations. A theory with no conjectures can be queried separately. */
   final def apply(source: Source): Problem = {
-    val norms = Vector.newBuilder[Annotated[(Formula, Formula)]]
+    val norms = Vector.newBuilder[Annotated[Norm]]
     val inputs = Vector.newBuilder[Annotated[Formula]]
     val goals = Vector.newBuilder[Annotated[Formula]]
     val names = mutable.Set.empty[(String, String)]
@@ -27,14 +27,14 @@ object NXFInputProcessing {
       role match {
         case "logic" =>
           require(logic.isEmpty, "Multiple logic declarations")
-          logic = Some(Annotated(name, f.pretty, readLogic(f)))
+          logic = Some(Annotated(name, readLogic(f)))
         case "axiom" => f match {
           case TFF.NonclassicalPolyaryFormula(TFF.NonclassicalLongOperator("$$norm", None, Seq()), Seq(a, x)) =>
-            norms += Annotated(name, f.pretty, (formula(a), formula(x)))
+            norms += Annotated(name, Norm(formula(a), formula(x)))
           case _ => throw Unsupported("Expected a norm")
         }
-        case "hypothesis" => inputs += Annotated(name, f.pretty, formula(f))
-        case "conjecture" => goals += Annotated(name, f.pretty, formula(f))
+        case "hypothesis" => inputs += Annotated(name, formula(f))
+        case "conjecture" => goals += Annotated(name, formula(f))
         case _ => throw Unsupported(s"Unsupported role $role")
       }
     }
@@ -54,11 +54,13 @@ object NXFInputProcessing {
     Problem(Theory(declaration, norms.result(), inputs.result()), goals.result())
   }
 
-  /** Translate a propositional TFF formula, expanding derived connectives. */
+  /** Translate a propositional TFF formula without changing its connectives. */
   final def formula(f: TFF.Formula): Formula = f match {
     case TFF.AtomicFormula("$true", Seq()) => Const(true)
     case TFF.AtomicFormula("$false", Seq()) => Const(false)
-    case TFF.AtomicFormula(a, Seq()) if !a.startsWith("$") => Atom(a)
+    case TFF.AtomicFormula(a, Seq()) if !a.startsWith("$") =>
+      // The parser retains outer quotes and already unescapes their contents.
+      Atom(if (a.startsWith("'")) a.tail.init else a)
     case TFF.UnaryFormula(_, a) => Not(formula(a))
     case TFF.BinaryFormula(op, a, b) =>
       val x = formula(a)
@@ -66,13 +68,12 @@ object NXFInputProcessing {
       op match {
         case TFF.& => And(x, y)
         case TFF.| => Or(x, y)
-        case TFF.Impl => Or(Not(x), y)
-        case TFF.<= => Or(Not(y), x)
-        case TFF.~& => Not(And(x, y))
-        case TFF.~| => Not(Or(x, y))
-        case TFF.<=> | TFF.<~> =>
-          val iff = And(Or(Not(x), y), Or(Not(y), x))
-          if (op == TFF.<=>) iff else Not(iff)
+        case TFF.Impl => Implies(x, y)
+        case TFF.<= => ReverseImplies(x, y)
+        case TFF.<=> => Iff(x, y)
+        case TFF.<~> => Xor(x, y)
+        case TFF.~& => Nand(x, y)
+        case TFF.~| => Nor(x, y)
       }
     case _ => throw Unsupported(s"Expected propositional formula: ${f.pretty}")
   }

@@ -1,5 +1,6 @@
 package org.leoprover.iotta.tstp
 
+import leo.datastructures.TPTP
 import org.leoprover.iotta.prover.Rule
 import org.leoprover.iotta.{Annotated, Formula, Problem}
 
@@ -41,13 +42,13 @@ private[tstp] final class TSTPSourceIndex(problem: Problem, goal: Annotated[Form
     def origin(role: String, name: String): String = {
       if (role == "conjecture" && !problem.goals.contains(goal)) return ""
       val path = TSTP.quote(file)
-      val id = if (name.matches("[a-z][a-zA-Z0-9_]*|[0-9]+") || name.startsWith("'")) name else TSTP.quote(name)
+      val id = TPTP.convertStringToName(name)
       // A file-only reference avoids an ambiguous formula name.
       if (counts(name) == 1) s",file($path,$id)" else s",file($path)"
     }
 
     for ((e, role) <- entries; id = ids((role, e.name)) if used(id)) yield {
-      s"tff($id,$role,${e.text}${origin(role, e.name)})."
+      s"tff($id,$role,${e.value.pretty}${origin(role, e.name)})."
     }
   }
 
