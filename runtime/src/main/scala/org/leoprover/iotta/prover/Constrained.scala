@@ -1,73 +1,111 @@
 package org.leoprover.iotta.prover
 
-import org.leoprover.iotta.prover.SplitSearch
 import org.leoprover.iotta.*
-
 import scala.collection.mutable
 
-private class BooleanSearch(sos: Boolean):
+/** FIFO resolution over retention literals for skeptical membership. */
+private class BooleanSearch(sos: Boolean) {
+  // Boolean proof steps in derivation order.
   private var steps = Vector.empty[BooleanStep]
-  private val known = mutable.Set.empty[(Set[Int], Boolean)]
-  private val pending = mutable.Queue.empty[Int]
-  private val partners = mutable.Map.empty[Int, mutable.ArrayBuffer[Int]]
+  // Keep different SoS marks distinct during duplicate elimination.
+  private val known = mutable.Set.empty[(Set[RetentionLiteral], Boolean)]
+  private val pending = mutable.Queue.empty[BooleanStepIndex]
+  // Processed clauses indexed by their signed literals.
+  private val partners = mutable.Map.empty[RetentionLiteral, mutable.ArrayBuffer[BooleanStepIndex]]
+
+  /** The first refutation obtained by deriving an empty Boolean clause. */
   var proof = Option.empty[SkepticalProof]
 
-  def offer(clause: Set[Int], rule: BooleanRule): Unit =
+  /** Add a new non-tautological clause or record a completed refutation. */
+  def offer(clause: Set[RetentionLiteral], rule: BooleanRule): Unit = {
     val marked = sos && (rule.isInstanceOf[BooleanRule.Resolve] || clause.forall(_ > 0))
-    if proof.isEmpty && !clause.exists(i => clause(-i)) && known.add((clause, marked)) then
+    if (proof.isEmpty && !clause.exists(i => clause(-i)) && known.add((clause, marked))) {
       val i = steps.size
       steps :+= BooleanStep(clause, rule, marked)
-      if clause.isEmpty then proof = Some(SkepticalProof(steps, i)) else pending.enqueue(i)
+      if (clause.isEmpty) proof = Some(SkepticalProof(steps, i))
+      else pending.enqueue(i)
+    }
+  }
 
+  /** Whether a Boolean clause awaits selection. */
   def hasWork: Boolean = pending.nonEmpty
-  def advance(): Unit =
+
+  /** Resolve the oldest pending Boolean clause with its processed partners. */
+  def advance(): Unit = {
     val i = pending.dequeue()
     val step = steps(i)
-    for lit <- step.clause; bucket <- partners.get(-lit); j <- bucket do
+    for (lit <- step.clause; bucket <- partners.get(-lit); j <- bucket) {
       val other = steps(j)
-      if !sos || step.marked || other.marked then
+      if (!sos || step.marked || other.marked) {
         offer((step.clause - lit) ++ (other.clause - (-lit)), BooleanRule.Resolve(i, j, lit))
-    for lit <- step.clause do partners.getOrElseUpdate(lit, mutable.ArrayBuffer.empty) += i
+      }
+    }
+    for (lit <- step.clause) partners.getOrElseUpdate(lit, mutable.ArrayBuffer.empty) += i
+  }
+}
 
-private class Constrained(p: Problem, goal: Annotated[Formula], sos: Boolean):
-  private val query = SplitSearch(p, goal.value, goal.name, sos, indexed = true)
-  private val certificates = Feasibility.Searches(p)
+/** Combines norm-indexed goal derivations with feasibility searches for one query. */
+private class Constrained(theory: Theory, goal: Annotated[Formula], sos: Boolean) {
+  // Terminal supports determine which norm sets can establish the goal.
+  private val query = SplitSearch(theory, goal.value, goal.name, sos, indexed = true)
+  // Rotate between the retained sets awaiting feasibility certificates.
+  private val certificates = Feasibility.Searches(theory)
 
-  def credulous(): Option[CredulousProof] =
-    val terminals = mutable.Map.empty[Set[Int], Refutation]
-    while query.terminals.nonEmpty || query.hasWork || certificates.hasWork do
-      if query.terminals.nonEmpty then
+  /** Find a goal derivation with a feasible support. */
+  def credulous(): Option[CredulousProof] = {
+    val terminals = mutable.Map.empty[Set[NormIndex], Refutation]
+    while (query.terminals.nonEmpty || query.hasWork || certificates.hasWork) {
+      if (query.terminals.nonEmpty) {
         val terminal = query.terminals.dequeue()
         terminals(terminal.support) = terminal
         certificates.schedule(terminal.support)
-      else if query.hasWork then query.advance()
-      if certificates.hasWork then
-        certificates.advance() match
+      } else if (query.hasWork) query.advance()
+      if (certificates.hasWork) {
+        certificates.advance() match {
           case Some(cert) => return Some(CredulousProof(terminals(cert.retained), cert))
           case None => ()
+        }
+      }
+    }
     None
+  }
 
-  def skeptical(constraints: Vector[Formula]): Option[SkepticalProof] =
+  /** Refute the existence of a maximal feasible set failing to establish the goal. */
+  def skeptical(constraints: Vector[Formula]): Option[SkepticalProof] = {
     val conjunction = constraints.reduceOption(Formula.And.apply).getOrElse(Formula.Const(true))
-    val conflict = SplitSearch(p, Formula.Not(conjunction), p.logic.name, sos, indexed = true)
+    val conflict = SplitSearch(theory, Formula.Not(conjunction), theory.logic.name, sos, indexed = true)
     val bool = BooleanSearch(sos)
-    val all = (1 to p.norms.size).toSet
+    val all: Set[NormIndex] = (1 to theory.norms.size).toSet
+    // The empty retained set has no Extend instance.
     val candidates = (all.size to 1 by -1).iterator.flatMap(size => all.subsets(size))
-    def work(search: SplitSearch) = search.hasWork || search.terminals.nonEmpty
-    def advance(search: SplitSearch, source: Refutation => BooleanRule): Unit =
-      if search.terminals.nonEmpty then
+
+    def work(search: SplitSearch): Boolean = search.hasWork || search.terminals.nonEmpty
+
+    def advance(search: SplitSearch, source: Refutation => BooleanRule): Unit = {
+      if (search.terminals.nonEmpty) {
         val terminal = search.terminals.dequeue()
         bool.offer(terminal.support.map(-_), source(terminal))
-      else if search.hasWork then search.advance()
+      } else if (search.hasWork) search.advance()
+    }
 
-    // Round-robin across finite tasks. The empty retained set has no Extend instance.
-    while bool.proof.isEmpty && (work(query) || work(conflict) || bool.hasWork || candidates.hasNext || certificates.hasWork) do
+    def extend(): Unit = {
+      if (candidates.hasNext) certificates.schedule(candidates.next())
+      if (certificates.hasWork) {
+        for (cert <- certificates.advance(); i <- cert.retained) {
+          bool.offer((all -- cert.retained) + i, BooleanRule.Extend(cert, i))
+        }
+      }
+    }
+
+    // Interleave the four finite searches to avoid exhausting any one of them first.
+    def hasWork: Boolean = work(query) || work(conflict) || bool.hasWork || candidates.hasNext || certificates.hasWork
+
+    while (bool.proof.isEmpty && hasWork) {
       advance(query, BooleanRule.Deny.apply)
       advance(conflict, BooleanRule.Conflict.apply)
-      if bool.proof.isEmpty && candidates.hasNext then
-        certificates.schedule(candidates.next())
-      if bool.proof.isEmpty && certificates.hasWork then
-        for cert <- certificates.advance(); i <- cert.retained do
-          bool.offer((all -- cert.retained) + i, BooleanRule.Extend(cert, i))
-      if bool.proof.isEmpty && bool.hasWork then bool.advance()
+      if (bool.proof.isEmpty) extend()
+      if (bool.proof.isEmpty && bool.hasWork) bool.advance()
+    }
     bool.proof
+  }
+}

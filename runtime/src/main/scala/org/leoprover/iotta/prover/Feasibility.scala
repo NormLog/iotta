@@ -1,66 +1,90 @@
 package org.leoprover.iotta.prover
 
+import org.leoprover.iotta.*
 import org.leoprover.iotta.Formula.*
-import org.leoprover.iotta.{Clausification, Formula, OutputMode, Problem}
+import scala.collection.mutable
 
-/** Norm indices start at one. A valuation lists its true atoms, with all others false. */
-case class Feasibility(retained: Set[Int], selected: Set[Int], output: Set[String],
-                       omittedModels: Vector[Set[String]]):
-  def verifies(p: Problem): Boolean =
-    val indices = (1 to p.norms.size).toSet
-    if !selected.subsetOf(retained) || !retained.subsetOf(indices) then return false
-    val checks = Feasibility.conditions(p, retained, selected)
+/** A certificate that the output of the retained norms is consistent with the constraints.
+  * Selected norms supply heads. Omission models justify the remaining retained norms.
+  * Each valuation lists its true atoms, with all other atoms false.
+  */
+case class Feasibility(retained: Set[NormIndex], selected: Set[NormIndex], output: Set[String],
+                       omittedModels: Vector[Set[String]]) {
+  /** Check the index bounds and evaluate every required formula in the supplied valuations. */
+  def verifies(theory: Theory): Boolean = {
+    val indices = (1 to theory.norms.size).toSet
+    if (!selected.subsetOf(retained) || !retained.subsetOf(indices)) return false
+    val checks = Feasibility.conditions(theory, retained, selected)
     val valuations = output +: omittedModels
-    def eval(f: Formula, v: Set[String]): Boolean = f match
+    def eval(f: Formula, v: Set[String]): Boolean = f match {
       case Const(x) => x
       case Atom(n) => v(n)
       case Not(a) => !eval(a, v)
       case And(a, b) => eval(a, v) && eval(b, v)
       case Or(a, b) => eval(a, v) || eval(b, v)
+    }
     checks.size == valuations.size && checks.zip(valuations).forall((fs, v) => fs.forall(eval(_, v)))
+  }
+}
 
-object Feasibility:
-  /** The output valuation comes first, then one joint omission valuation (Case)
-    * or one per omitted index in increasing order. E = R has no omission test. */
-  private def conditions(p: Problem, r: Set[Int], e: Set[Int]): Vector[Vector[Formula]] =
-    def norm(i: Int) = p.norms(i - 1).value
-    val input = p.inputs.map(_.value)
-    val heads = e.toVector.sorted.map(i => norm(i)._2)
-    val logic = p.logic.value
-    val constraints = logic.mode match
+/** Constructs feasibility certificates by enumerating selections of retained norms. */
+object Feasibility {
+  /** The output valuation comes first, then one joint omission valuation with Case
+    * or one per omitted index in increasing order otherwise.
+    */
+  private def conditions(theory: Theory, retained: Set[NormIndex],
+                         selected: Set[NormIndex]): Vector[Vector[Formula]] = {
+    def norm(i: NormIndex): (Formula, Formula) = theory.norms(i - 1).value
+    val input = theory.inputs.map(_.value)
+    val heads = selected.toVector.sorted.map(i => norm(i)._2)
+    val logic = theory.logic.value
+    val constraints = logic.mode match {
       case OutputMode.Unconstrained => Vector.empty
       case OutputMode.Credulous(cs) => cs
       case OutputMode.Skeptical(cs) => cs
-    val background = if logic.throughput then input else Vector.empty
-    val material = if logic.operator.cases && logic.throughput then r.toVector.sorted.map { i =>
-      val (a, x) = norm(i)
-      Or(Not(a), x)
+    }
+    val background = if (logic.throughput) input else Vector.empty
+    val material = if (logic.operator.cases && logic.throughput) {
+      retained.toVector.sorted.map { i =>
+        val (body, head) = norm(i)
+        Or(Not(body), head)
+      }
     } else Vector.empty
     val output = background ++ material ++ heads ++ constraints
-    val omitted = (r -- e).toVector.sorted.map(i => Not(norm(i)._1))
-    val j = if logic.operator.reuse then input ++ heads else input
-    val tests = if omitted.isEmpty then Vector.empty else if logic.operator.cases then Vector(j ++ omitted)
-                else omitted.map(j :+ _)
+    val omitted = (retained -- selected).toVector.sorted.map(i => Not(norm(i)._1))
+    val context = if (logic.operator.reuse) input ++ heads else input
+    val tests = if (omitted.isEmpty) Vector.empty
+                else if (logic.operator.cases) Vector(context ++ omitted)
+                else omitted.map(context :+ _)
     output +: tests
+  }
 
-  private def model(fs: Vector[Formula]): Option[Set[String]] =
+  private def model(fs: Vector[Formula]): Option[Set[String]] = {
     val converter = Clausification()
-    val clauses = fs.iterator.flatMap(converter.cnf(_, false)).toSet
-    def search(rest: Set[Set[Int]], positive: Set[Int]): Option[Set[Int]] =
-      if rest.isEmpty then Some(positive)
-      else if rest.contains(Set.empty[Int]) then None
-      else
-        val shortest = rest.minBy(_.size)
-        val lit = shortest.head
-        def assign(l: Int) =
-          search(rest.collect { case c if !c(l) => c - (-l) }, if l > 0 then positive + l else positive)
-        val first = assign(lit)
-        if shortest.size == 1 then first else first.orElse(assign(-lit))
-    search(clauses, Set.empty).map(v => converter.atomNames.iterator.zipWithIndex.collect { case (n, i) if v(i + 1) => n }.toSet)
+    val clauses = fs.iterator.flatMap(converter.toCNF(_, neg = false)).toSet
 
-  private def checkSelection(p: Problem, retained: Set[Int], selected: Set[Int]): Option[Feasibility] =
+    def search(rest: Set[Set[Literal]], positive: Set[AtomId]): Option[Set[AtomId]] = {
+      if (rest.isEmpty) return Some(positive)
+      if (rest.contains(Set.empty[Literal])) return None
+      val shortest = rest.minBy(_.size)
+      val lit = shortest.head
+
+      def assign(l: Literal): Option[Set[AtomId]] = {
+        val remaining = rest.collect { case c if !c(l) => c - (-l) }
+        search(remaining, if (l > 0) positive + l else positive)
+      }
+
+      val first = assign(lit)
+      if (shortest.size == 1) first else first.orElse(assign(-lit))
+    }
+
+    search(clauses, Set.empty).map(converter.decodeValuation)
+  }
+
+  private def checkSelection(theory: Theory, retained: Set[NormIndex],
+                             selected: Set[NormIndex]): Option[Feasibility] = {
     val valuations = Vector.newBuilder[Set[String]]
-    val ok = conditions(p, retained, selected).forall { fs =>
+    val ok = conditions(theory, retained, selected).forall { fs =>
       model(fs).exists { valuation =>
         valuations += valuation
         true
@@ -70,22 +94,37 @@ object Feasibility:
       val vs = valuations.result()
       Feasibility(retained, selected, vs.head, vs.tail)
     }
+  }
 
-  /** One check of E per turn, rotating among pending retained sets T. */
-  private[iotta] class Searches(p: Problem):
-    private val pending = scala.collection.mutable.Queue.empty[(Set[Int], Iterator[Set[Int]])]
-    def schedule(t: Set[Int]): Unit =
-      pending.enqueue((t, (t.size to 0 by -1).iterator.flatMap(size => t.subsets(size))))
+  /** Interleaves feasibility checks for several retained norm sets. */
+  private[prover] class Searches(theory: Theory) {
+    // Each queue entry stores the retained norms and their remaining selections.
+    private val pending = mutable.Queue.empty[(Set[NormIndex], Iterator[Set[NormIndex]])]
+
+    /** Consider larger selections first, including the empty selection last. */
+    def schedule(retained: Set[NormIndex]): Unit = {
+      val selections = (retained.size to 0 by -1).iterator.flatMap(size => retained.subsets(size))
+      pending.enqueue((retained, selections))
+    }
+
+    /** Whether any retained set still has an unchecked selection. */
     def hasWork: Boolean = pending.nonEmpty
-    def advance(): Option[Feasibility] =
-      val (t, selections) = pending.dequeue()
-      val result = checkSelection(p, t, selections.next())
-      if result.isEmpty && selections.hasNext then pending.enqueue((t, selections))
-      result
 
-  def find(p: Problem, retained: Set[Int]): Option[Feasibility] =
-    val searches = Searches(p)
+    /** Check one selection and requeue the search if more alternatives remain. */
+    def advance(): Option[Feasibility] = {
+      val (retained, selections) = pending.dequeue()
+      val result = checkSelection(theory, retained, selections.next())
+      if (result.isEmpty && selections.hasNext) pending.enqueue((retained, selections))
+      result
+    }
+  }
+
+  /** Return a certificate for the retained norm indices if one exists. */
+  def find(theory: Theory, retained: Set[NormIndex]): Option[Feasibility] = {
+    val searches = Searches(theory)
     searches.schedule(retained)
     var result = Option.empty[Feasibility]
-    while searches.hasWork && result.isEmpty do result = searches.advance()
+    while (searches.hasWork && result.isEmpty) result = searches.advance()
     result
+  }
+}

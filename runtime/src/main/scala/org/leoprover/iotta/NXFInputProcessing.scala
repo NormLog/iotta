@@ -9,44 +9,52 @@ import leo.modules.input.TPTPParser
 
 import Formula.*
 
+/** Reads the propositional I/O fragment of NXF and translates it to library types. */
 object NXFInputProcessing {
 
+  /** The input uses a construct outside the supported fragment. */
   final class Unsupported(message: String) extends IllegalArgumentException(message)
 
+  /** Parse all declarations. A theory with no conjectures can be queried separately. */
   final def apply(source: Source): Problem = {
     val norms = Vector.newBuilder[Annotated[(Formula, Formula)]]
     val inputs = Vector.newBuilder[Annotated[Formula]]
     val goals = Vector.newBuilder[Annotated[Formula]]
     val names = mutable.Set.empty[(String, String)]
     var logic = Option.empty[Annotated[Logic]]
-    
+
+    def addLogical(name: String, role: String, f: TFF.Formula): Unit = {
+      role match {
+        case "logic" =>
+          require(logic.isEmpty, "Multiple logic declarations")
+          logic = Some(Annotated(name, f.pretty, readLogic(f)))
+        case "axiom" => f match {
+          case TFF.NonclassicalPolyaryFormula(TFF.NonclassicalLongOperator("$$norm", None, Seq()), Seq(a, x)) =>
+            norms += Annotated(name, f.pretty, (formula(a), formula(x)))
+          case _ => throw Unsupported("Expected a norm")
+        }
+        case "hypothesis" => inputs += Annotated(name, f.pretty, formula(f))
+        case "conjecture" => goals += Annotated(name, f.pretty, formula(f))
+        case _ => throw Unsupported(s"Unsupported role $role")
+      }
+    }
+
     TPTPParser.foreachEntry(source) {
       case TPTP.CommentEntry(_) => ()
       case TPTP.IncludeEntry(_, _) => throw Unsupported("Includes are unsupported")
       case TPTP.FormulaEntry(entry) =>
         require(names.add((entry.role, entry.name)), s"Duplicate ${entry.role} name: ${entry.name}")
-        entry match
-          case TPTP.TFFAnnotated(name, role, TFF.Logical(f), _) =>
-            role match
-              case "logic" =>
-                require(logic.isEmpty, "Multiple logic declarations")
-                logic = Some(Annotated(name, f.pretty, readLogic(f)))
-              case "axiom" => f match
-                case TFF.NonclassicalPolyaryFormula(TFF.NonclassicalLongOperator("$$norm", None, Seq()), Seq(a, x)) =>
-                  norms += Annotated(name, f.pretty, (formula(a), formula(x)))
-                case _ => throw Unsupported("Expected a norm")
-              case "hypothesis" => inputs += Annotated(name, f.pretty, formula(f))
-              case "conjecture" => goals += Annotated(name, f.pretty, formula(f))
-              case _ => throw Unsupported(s"Unsupported role $role")
+        entry match {
+          case TPTP.TFFAnnotated(name, role, TFF.Logical(f), _) => addLogical(name, role, f)
           case TPTP.TFFAnnotated(_, "type", TFF.Typing(_, typ), _) if typ.pretty == "$o" => ()
           case _ => throw Unsupported("Expected propositional NXF")
+        }
     }
-    val queries = goals.result()
-    require(queries.nonEmpty, "Expected at least one conjecture")
-    Problem(logic.getOrElse(throw IllegalArgumentException("Expected a logic declaration")),
-      norms.result(), inputs.result(), queries)
+    val declaration = logic.getOrElse(throw IllegalArgumentException("Expected a logic declaration"))
+    Problem(Theory(declaration, norms.result(), inputs.result()), goals.result())
   }
 
+  /** Translate a propositional TFF formula, expanding derived connectives. */
   final def formula(f: TFF.Formula): Formula = f match {
     case TFF.AtomicFormula("$true", Seq()) => Const(true)
     case TFF.AtomicFormula("$false", Seq()) => Const(false)
@@ -55,7 +63,7 @@ object NXFInputProcessing {
     case TFF.BinaryFormula(op, a, b) =>
       val x = formula(a)
       val y = formula(b)
-      op match
+      op match {
         case TFF.& => And(x, y)
         case TFF.| => Or(x, y)
         case TFF.Impl => Or(Not(x), y)
@@ -64,10 +72,12 @@ object NXFInputProcessing {
         case TFF.~| => Not(Or(x, y))
         case TFF.<=> | TFF.<~> =>
           val iff = And(Or(Not(x), y), Or(Not(y), x))
-          if op == TFF.<=> then iff else Not(iff)
+          if (op == TFF.<=>) iff else Not(iff)
+      }
     case _ => throw Unsupported(s"Expected propositional formula: ${f.pretty}")
   }
 
+  /** Decode the I/O logic declaration independently of the order of its options. */
   final def readLogic(f: TFF.Formula): Logic = f match {
     case TFF.MetaIdentity(TFF.AtomicTerm("$$iol", Seq()), TFF.Tuple(opts)) =>
       val seen = mutable.Set.empty[String]
@@ -78,7 +88,7 @@ object NXFInputProcessing {
       opts.foreach {
         case TFF.FormulaTerm(TFF.MetaIdentity(TFF.AtomicTerm(k, Seq()), TFF.AtomicTerm(v, Seq()))) =>
           require(seen.add(k), s"Duplicate option $k")
-          (k, v) match
+          (k, v) match {
             case ("$$operator", "$$out1") => operator = Some(OutOperator.Out1)
             case ("$$operator", "$$out2") => operator = Some(OutOperator.Out2)
             case ("$$operator", "$$out3") => operator = Some(OutOperator.Out3)
@@ -87,6 +97,7 @@ object NXFInputProcessing {
             case ("$$constrained", "$$credulous") => constrained = Some(OutputMode.Credulous.apply)
             case ("$$constrained", "$$skeptical") => constrained = Some(OutputMode.Skeptical.apply)
             case _ => throw Unsupported(s"Unsupported option $k = $v")
+          }
         case TFF.FormulaTerm(TFF.MetaIdentity(TFF.AtomicTerm("$$constraints", Seq()), TFF.Tuple(fs))) =>
           require(seen.add("$$constraints"), "Duplicate constraints")
           constraints = fs.iterator.map {

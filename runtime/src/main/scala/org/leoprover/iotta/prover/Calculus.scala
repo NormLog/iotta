@@ -1,48 +1,124 @@
 package org.leoprover.iotta.prover
 
 import leo.datastructures.Pretty
+import org.leoprover.iotta.{Literal, NormIndex, OutOperator}
 
+/** Number of selector atoms, one for each norm in the theory. */
+type SelectorCount = Int
+
+/** Signed norm index in the guard of a split clause. */
+type SelectorLiteral = Int
+
+/** Signed norm index in a Boolean clause over retained norms. */
+type RetentionLiteral = Int
+
+/** Signed literal selected from a clause or, for active splits, its guard. */
+type Pivot = Int
+
+/** Zero-based position in a split derivation. */
+type StepIndex = Int
+
+/** Zero-based position in a Boolean derivation. */
+type BooleanStepIndex = Int
+
+/** Source and inference rules for split clauses. */
 enum Rule extends Pretty {
   case Head, DeniedBody, Input, DeniedGoal
   case Reuse, ThroughputInput, Materialize
   case OutResolution, InResolution, CaseResolution, SelectorResolution
 
-  def isResolution: Boolean = this match
+  /** Whether this step resolves two complementary literals. */
+  def isResolution: Boolean = this match {
     case OutResolution | InResolution | CaseResolution | SelectorResolution => true
     case Head | DeniedBody | Input | DeniedGoal | Reuse | ThroughputInput | Materialize => false
+  }
 
-  override def pretty: String = this match
-    case Rule.Head => "iotta_head"
-    case Rule.DeniedBody => "iotta_denied_body"
-    case Rule.Input => "iotta_input"
-    case Rule.DeniedGoal => "iotta_denied_goal"
-    case Rule.Reuse => "iotta_reuse"
-    case Rule.ThroughputInput => "iotta_throughput_input"
-    case Rule.Materialize => "iotta_materialize"
-    case Rule.OutResolution => "iotta_out_resolution"
-    case Rule.InResolution => "iotta_in_resolution"
-    case Rule.CaseResolution => "iotta_case_resolution"
-    case Rule.SelectorResolution => "iotta_selector_resolution"
+  /** Inference name used in TSTP proofs. */
+  override def pretty: String = this match {
+    case Head => "iotta_head"
+    case DeniedBody => "iotta_denied_body"
+    case Input => "iotta_input"
+    case DeniedGoal => "iotta_denied_goal"
+    case Reuse => "iotta_reuse"
+    case ThroughputInput => "iotta_throughput_input"
+    case Materialize => "iotta_materialize"
+    case OutResolution => "iotta_out_resolution"
+    case InResolution => "iotta_in_resolution"
+    case CaseResolution => "iotta_case_resolution"
+    case SelectorResolution => "iotta_selector_resolution"
+  }
 }
 
+/** Input and output literals belong to separate resolution domains. */
+enum Side {
+  case In, Out
+}
 
-case class Split(input: Boolean, guard: Set[Int], clause: Set[Int])
-case class Step(split: Split, rule: Rule, parents: Vector[Int], source: Option[String], marked: Boolean,
-                support: Set[Int] = Set.empty, admissionWitness: Option[Int] = None)
+/** A side-annotated pair of a selector guard and a propositional clause. */
+case class Split(side: Side, guard: Set[SelectorLiteral], clause: Set[Literal]) {
+  /** An empty propositional component enables resolution on the guard. */
+  def active: Boolean = clause.isEmpty
 
-enum BooleanRule:
+  /** Literals available as pivots in this split clause. */
+  def pivots: Set[Pivot] = if (active) guard else clause
+}
+
+/** Binary split resolution, independent of clause selection and set of support. */
+object Resolution {
+  /** Resolve on the signed pivot of the left premise if the operator admits the rule.
+    * Active premises resolve on selectors across sides. Other premises must share a side.
+    * Tautology deletion and redundancy checks belong to the search.
+    */
+  def apply(left: Split, right: Split, pivot: Pivot, operator: OutOperator): Option[(Split, Rule)] = {
+    if (left.active != right.active || !left.pivots(pivot) || !right.pivots(-pivot)) return None
+    if (left.active) {
+      val guard = (left.guard - pivot) ++ (right.guard - (-pivot))
+      Some((Split(Side.In, guard, Set.empty), Rule.SelectorResolution))
+    } else if (left.side != right.side) {
+      None
+    } else {
+      val guard = left.guard ++ right.guard
+      val rule = left.side match {
+        case Side.Out => Rule.OutResolution
+        case Side.In if guard.count(_ > 0) <= 1 => Rule.InResolution
+        case Side.In if operator.cases => Rule.CaseResolution
+        case Side.In => return None
+      }
+      val clause = (left.clause - pivot) ++ (right.clause - (-pivot))
+      Some((Split(left.side, guard, clause), rule))
+    }
+  }
+}
+
+/** A derived split with its premises or source, SoS mark and contributing norms.
+  * An empty input split also records the output witness required for admission.
+  */
+case class Step(split: Split, rule: Rule, parents: Vector[StepIndex], source: Option[String], marked: Boolean,
+                support: Set[NormIndex] = Set.empty, admissionWitness: Option[StepIndex] = None)
+
+/** Evidence for a clause in the Boolean refutation of a skeptical counterexample. */
+enum BooleanRule {
   case Conflict(terminal: Refutation)
   case Deny(terminal: Refutation)
-  case Extend(certificate: Feasibility, index: Int)
-  case Resolve(left: Int, right: Int, pivot: Int)
-case class BooleanStep(clause: Set[Int], rule: BooleanRule, marked: Boolean)
+  case Extend(certificate: Feasibility, index: NormIndex)
+  case Resolve(left: BooleanStepIndex, right: BooleanStepIndex, pivot: RetentionLiteral)
+}
 
+/** A clause over retention literals, its justification and its SoS mark. */
+case class BooleanStep(clause: Set[RetentionLiteral], rule: BooleanRule, marked: Boolean)
 
+/** Evidence of membership under the chosen output mode. */
 sealed trait MembershipProof
-case class Refutation(steps: Vector[Step], root: Int, witness: Int, selectors: Int, atoms: Vector[String])
-  extends MembershipProof:
-  def support: Set[Int] = steps(root).support
+
+/** A split derivation ending at root, with the output witness and symbol tables for replay. */
+case class Refutation(steps: Vector[Step], root: StepIndex, witness: StepIndex, selectors: SelectorCount,
+                      atoms: Vector[String]) extends MembershipProof {
+  /** Norms used by the terminal derivation, including its admission witness. */
+  def support: Set[NormIndex] = steps(root).support
+}
+
+/** A goal derivation whose supporting norms have a feasibility certificate. */
 case class CredulousProof(terminal: Refutation, certificate: Feasibility) extends MembershipProof
-case class SkepticalProof(steps: Vector[BooleanStep], root: Int) extends MembershipProof
 
-
+/** A Boolean refutation excluding every repair that could falsify the goal. */
+case class SkepticalProof(steps: Vector[BooleanStep], root: BooleanStepIndex) extends MembershipProof
