@@ -13,16 +13,16 @@ private class BooleanSearch(sos: Boolean) {
   // Processed clauses indexed by their signed literals.
   private val partners = mutable.Map.empty[RetentionLiteral, mutable.ArrayBuffer[BooleanStepIndex]]
 
-  /** The first refutation obtained by deriving an empty Boolean clause. */
-  var proof = Option.empty[SkepticalProof]
+  /** The Boolean derivation and the index of its first empty clause. */
+  var refutation = Option.empty[(Vector[BooleanStep], BooleanStepIndex)]
 
   /** Add a new non-tautological clause or record a completed refutation. */
   def offer(clause: Set[RetentionLiteral], rule: BooleanRule): Unit = {
     val marked = sos && (rule.isInstanceOf[BooleanRule.Resolve] || clause.forall(_ > 0))
-    if (proof.isEmpty && !clause.exists(i => clause(-i)) && known.add((clause, marked))) {
+    if (refutation.isEmpty && !clause.exists(i => clause(-i)) && known.add((clause, marked))) {
       val i = steps.size
       steps :+= BooleanStep(clause, rule, marked)
-      if (clause.isEmpty) proof = Some(SkepticalProof(steps, i))
+      if (clause.isEmpty) refutation = Some((steps, i))
       else pending.enqueue(i)
     }
   }
@@ -64,7 +64,7 @@ private class Constrained(theory: Theory, goal: Annotated[Formula], sos: Boolean
       } else if (query.hasWork) query.advance()
       if (certificates.hasWork) {
         certificates.advance() match {
-          case Some(cert) => return Some(CredulousProof(terminals(cert.retained), cert))
+          case Some(cert) => return Some(CredulousProof(theory, goal, terminals(cert.retained), cert))
           case None => ()
         }
       }
@@ -102,12 +102,12 @@ private class Constrained(theory: Theory, goal: Annotated[Formula], sos: Boolean
     // Interleave the four finite searches to avoid exhausting any one of them first.
     def hasWork: Boolean = work(query) || work(conflict) || bool.hasWork || candidates.hasNext || certificates.hasWork
 
-    while (bool.proof.isEmpty && hasWork) {
+    while (bool.refutation.isEmpty && hasWork) {
       advance(query, BooleanRule.Deny.apply)
       advance(conflict, BooleanRule.Conflict.apply)
-      if (bool.proof.isEmpty) extend()
-      if (bool.proof.isEmpty && bool.hasWork) bool.advance()
+      if (bool.refutation.isEmpty) extend()
+      if (bool.refutation.isEmpty && bool.hasWork) bool.advance()
     }
-    bool.proof
+    bool.refutation.map { case (steps, root) => SkepticalProof(theory, goal, steps, root) }
   }
 }

@@ -70,13 +70,13 @@ object BenchmarkCheck {
   }
 
   private def checkProof(theory: Theory, proof: MembershipProof): Unit = proof match {
-    case UnconstrainedProof(r) =>
+    case u: UnconstrainedProof =>
       require(theory.logic.value.mode == OutputMode.Unconstrained)
-      checkSplit(theory, r, indexed = false)
-    case CredulousProof(r, certificate) =>
+      checkSplit(theory, u.derivation, indexed = false)
+    case c: CredulousProof =>
       require(theory.logic.value.mode.isInstanceOf[OutputMode.Credulous])
-      checkSplit(theory, r, indexed = true)
-      require(r.support == certificate.retained && certificate.verifies(theory))
+      checkSplit(theory, c.derivation, indexed = true)
+      require(c.derivation.support == c.certificate.retained && c.certificate.verifies(theory))
     case s: SkepticalProof =>
       require(theory.logic.value.mode.isInstanceOf[OutputMode.Skeptical])
       for (step <- s.steps) {
@@ -121,8 +121,9 @@ object BenchmarkCheck {
         val proof = Prover.prove(p.theory, goal, sos)
         require(proof.isDefined == (expected(goal.name) == "Theorem"), s"$path#${goal.name}, SoS=$sos")
         proof.foreach { result =>
+          require(result.theory == p.theory && result.goal == goal, s"$path#${goal.name}, SoS=$sos")
           checkProof(p.theory, result)
-          val block = TSTP(p, goal, result, path.toString)
+          val block = TSTP(p, result, path.toString)
           val parsed = Using.resource(Source.fromString(block))(s => TPTPParser.problem(s))
           require(parsed.formulas.last.pretty.contains("$false"))
           proofs += 1

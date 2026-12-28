@@ -82,7 +82,7 @@ class FormulaSpec extends AnyFunSuite {
     val problem = read(text)
     assert(problem == Problem(theory, Vector(goal)))
     val proof = Prover.prove(theory, goal).get
-    val block = TSTP(problem, goal, proof, "programmatic.p")
+    val block = TSTP(problem, proof, "programmatic.p")
     assert(block.contains(norm.pretty))
     assert(block.contains("conjecture," + norm.head.pretty))
     val parsed = Using.resource(Source.fromString(block))(TPTPParser.problem(_))

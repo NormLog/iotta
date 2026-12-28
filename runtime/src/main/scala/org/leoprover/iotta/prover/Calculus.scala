@@ -1,7 +1,7 @@
 package org.leoprover.iotta.prover
 
 import leo.datastructures.Pretty
-import org.leoprover.iotta.{Literal, Logic, NormIndex, OutOperator}
+import org.leoprover.iotta.{Annotated, Formula, Literal, Logic, NormIndex, OutOperator, Theory}
 import scala.collection.mutable
 
 /** Number of selector atoms, one for each norm in the theory. */
@@ -205,17 +205,25 @@ case class Refutation(steps: Vector[Step], root: StepIndex, witness: StepIndex, 
   }
 }
 
-/** Evidence of membership under the chosen output mode. */
-sealed trait MembershipProof
+/** Evidence that the goal belongs to the output of the theory. */
+sealed trait MembershipProof {
+  /** The theory supplied to the prover, including its output mode. */
+  def theory: Theory
+
+  /** The original annotated conjecture, even if the derivation never uses its denial. */
+  def goal: Annotated[Formula]
+}
 
 /** A goal derivation establishing unconstrained membership. */
-case class UnconstrainedProof(derivation: Refutation) extends MembershipProof
+case class UnconstrainedProof(theory: Theory, goal: Annotated[Formula], derivation: Refutation) extends MembershipProof
 
 /** A goal derivation whose supporting norms have a feasibility certificate. */
-case class CredulousProof(derivation: Refutation, certificate: Feasibility) extends MembershipProof
+case class CredulousProof(theory: Theory, goal: Annotated[Formula], derivation: Refutation,
+                          certificate: Feasibility) extends MembershipProof
 
 /** A Boolean refutation excluding every repair that could falsify the goal. */
-case class SkepticalProof(steps: Vector[BooleanStep], root: BooleanStepIndex) extends MembershipProof {
+case class SkepticalProof(theory: Theory, goal: Annotated[Formula], steps: Vector[BooleanStep],
+                          root: BooleanStepIndex) extends MembershipProof {
   /** Indices of the Boolean root and its ancestors, once each in derivation order.
     * Each refutation cited by Conflict or Deny has its own step indices.
     */

@@ -6,15 +6,19 @@ import scala.collection.mutable
 
 /** Renders a membership proof as an SZS-delimited TSTP refutation. */
 object TSTP {
-  /** Render one query. The problem supplies the file declarations and the goal may be external. */
-  def apply(problem: Problem, goal: Annotated[Formula], proof: MembershipProof, file: String): String = {
+  /** Render the proof's goal using the problem's file declarations. The goal may be external.
+    * @throws IllegalArgumentException if the problem and proof have different theories.
+    */
+  def apply(problem: Problem, proof: MembershipProof, file: String): String = {
+    require(problem.theory == proof.theory, "The problem and the proof must have the same theory")
+    val goal = proof.goal
     val label = s"$file#${goal.name}"
     val sources = TSTPSourceIndex(problem, goal, file)
     val prefix = freshPrefix(problem, goal)
     val body = proof match {
-      case UnconstrainedProof(r) => unconstrained(problem.theory, goal, r, sources, prefix)
-      case c: CredulousProof => IndexedRenderer(problem.theory, sources, prefix).render(c)
-      case s: SkepticalProof => IndexedRenderer(problem.theory, sources, prefix).render(s)
+      case u: UnconstrainedProof => unconstrained(u, sources, prefix)
+      case c: CredulousProof => IndexedRenderer(c.theory, sources, prefix).render(c)
+      case s: SkepticalProof => IndexedRenderer(s.theory, sources, prefix).render(s)
     }
     s"% SZS output start Refutation for $label\n$body\n% SZS output end Refutation for $label"
   }
@@ -29,32 +33,32 @@ object TSTP {
   /** Escape a TPTP single-quoted atom. */
   private[tstp] def quote(s: String): String = "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
-  private def unconstrained(theory: Theory, goal: Annotated[Formula], proof: Refutation,
-                            sources: TSTPSourceIndex, prefix: String): String = {
+  private def unconstrained(proof: UnconstrainedProof, sources: TSTPSourceIndex, prefix: String): String = {
+    val derivation = proof.derivation
     val out = Vector.newBuilder[String]
-    val needed = proof.reachableSteps
-    val gateNeeded = proof.steps(proof.root).split.side == Side.In
+    val needed = derivation.reachableSteps
+    val gateNeeded = derivation.steps(derivation.root).split.side == Side.In
     val gate = prefix + "all_selected"
 
     def selector(i: NormIndex): String = s"${prefix}s$i"
 
     def declarations(): Unit = {
       val used = needed.flatMap { i =>
-        val step = proof.steps(i)
+        val step = derivation.steps(i)
         step.source.map(sources.source(step.rule, _))
       }.toSet ++ Set(sources.logic, sources.conjecture)
       out ++= sources.declarations(used)
-      out += s"tff(denial,negated_conjecture,~ (${goal.value.pretty}),inference(negate_conjecture,[status(cth)],[${sources.conjecture}]))."
-      for ((atom, index) <- proof.atoms.zipWithIndex) {
+      out += s"tff(denial,negated_conjecture,~ (${proof.goal.value.pretty}),inference(negate_conjecture,[status(cth)],[${sources.conjecture}]))."
+      for ((atom, index) <- derivation.atoms.zipWithIndex) {
         out += s"% ${prefix}in_${index + 1} and ${prefix}out_${index + 1} represent $atom"
       }
-      for ((norm, index) <- theory.norms.zipWithIndex) {
+      for ((norm, index) <- proof.theory.norms.zipWithIndex) {
         out += s"% ${selector(index + 1)} selects ${norm.name}"
       }
     }
 
     def defineGate(): Unit = {
-      val all = (1 to proof.selectors).map(selector).mkString(" & ")
+      val all = (1 to derivation.selectors).map(selector).mkString(" & ")
       val rhs = if (all.isEmpty) "$true" else all
       out += s"fof(gate_def,definition,($gate <=> ($rhs)),introduced(definition))."
     }
@@ -77,7 +81,7 @@ object TSTP {
     }
 
     def emitStep(i: StepIndex): Unit = {
-      val step = proof.steps(i)
+      val step = derivation.steps(i)
       val status = if (step.rule.isResolution) "[status(thm)]" else "[]"
       val inference = s"inference(${step.rule.pretty},$status,[${parents(step).mkString(",")}])"
       out += s"cnf(c$i,plain,(${clause(step.split)}),$inference)."
@@ -87,8 +91,8 @@ object TSTP {
     if (gateNeeded) defineGate()
     needed.foreach(emitStep)
     if (gateNeeded) {
-      out += s"cnf(open_input,plain,~ $gate,inference(iotta_open_input,[status(thm)],[gate_def,c${proof.witness}]))."
-      out += s"cnf(refutation,plain,$$false,inference(resolution,[status(thm)],[c${proof.root},open_input]))."
+      out += s"cnf(open_input,plain,~ $gate,inference(iotta_open_input,[status(thm)],[gate_def,c${derivation.witness}]))."
+      out += s"cnf(refutation,plain,$$false,inference(resolution,[status(thm)],[c${derivation.root},open_input]))."
     }
     out.result().mkString("\n")
   }
@@ -186,8 +190,8 @@ object TSTP {
       lines ++= sources.declarations
       lines += s"fof(denial,negated_conjecture,~ ${prefix}member,inference(iotta_deny_membership,[],[${context.mkString(",")}]))."
       proof match {
-        case CredulousProof(derivation, cert) =>
-          val parents = Vector(terminal(derivation, "goal"), certificate(cert))
+        case c: CredulousProof =>
+          val parents = Vector(terminal(c.derivation, "goal"), certificate(c.certificate))
           val member = emit(prefix + "member", "iotta_cred", parents)
           emit("$false", "resolution", Vector(member, "denial"))
         case s: SkepticalProof => skeptical(s)

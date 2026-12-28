@@ -21,7 +21,7 @@ class RegressionSpec extends AnyFunSuite {
       val proof = Prover.prove(p.theory, goal, sos)
       assert(proof.nonEmpty == expected)
       proof.foreach { result =>
-        val text = TSTP(p, goal, result, "example.p")
+        val text = TSTP(p, result, "example.p")
         val parsed = Using.resource(Source.fromString(text))(s => TPTPParser.problem(s))
         assert(parsed.formulas.last.pretty.contains("$false"))
       }
@@ -36,7 +36,7 @@ class RegressionSpec extends AnyFunSuite {
 
   test("a split refutation alone cannot be rendered as a membership proof") {
     assertTypeError("""
-      def render(p: Problem, r: Refutation): String = TSTP(p, p.goals.head, r, "example.p")
+      def render(p: Problem, r: Refutation): String = TSTP(p, r, "example.p")
     """)
   }
 
@@ -101,7 +101,7 @@ class RegressionSpec extends AnyFunSuite {
       val r = proof.asInstanceOf[UnconstrainedProof].derivation
       assert(r.steps.exists(_.rule == Rule.CaseResolution))
       assert(r.usedNorms == Set(1, 2))
-      assert(TSTP(p, p.goals.head, proof, "case.p").contains("inference(iotta_case_resolution,"))
+      assert(TSTP(p, proof, "case.p").contains("inference(iotta_case_resolution,"))
     }
   }
 
@@ -139,7 +139,7 @@ class RegressionSpec extends AnyFunSuite {
       "~p", "skeptical")
     for (sos <- Seq(true, false)) {
       val r = Prover.prove(p.theory, p.goals.head, sos).get.asInstanceOf[SkepticalProof]
-      val block = TSTP(p, p.goals.head, r, "example.p")
+      val block = TSTP(p, r, "example.p")
       for (rule <- Seq("iotta_conflict", "iotta_extend", "iotta_deny,")) assert(block.contains(rule))
       val extensions = block.linesIterator.filter(_.contains("inference(iotta_extend,")).toVector
       assert(extensions.nonEmpty && extensions.forall(_.contains(",denial]")))
@@ -208,11 +208,44 @@ class RegressionSpec extends AnyFunSuite {
     assert(Prover.prove(p.theory, negative).isEmpty)
   }
 
+  test("TSTP renders the proved conjecture and rejects a different theory in every output mode") {
+    assertTypeError("""
+      def render(p: Problem, proof: MembershipProof): String = TSTP(p, p.goals.head, proof, "example.p")
+    """)
+    val body = """tff(n,axiom,{$$norm} @ ($true,p)).
+                 |tff(other,conjecture,q). tff(g,conjecture,p | q).""".stripMargin
+    val problems = Seq(problem(1, body), constrained(body, "", "credulous"), constrained(body, "", "skeptical"))
+    for (p <- problems; sos <- Seq(true, false)) {
+      val goal = p.goals.last
+      val proof = Prover.prove(p.theory, goal, sos).get
+      assert(proof.theory == p.theory && proof.goal == goal)
+      val block = TSTP(p, proof, "example.p")
+      assert(block.startsWith("% SZS output start Refutation for example.p#g\n"))
+      assert(block.contains(",conjecture,(p | q),file('example.p',g)"))
+      assert(!block.contains(",conjecture,q,"))
+      val different = p.copy(theory = p.theory.copy(norms = Vector.empty))
+      intercept[IllegalArgumentException](TSTP(different, proof, "other.p"))
+    }
+  }
+
+  test("a skeptical proof closed by Conflict alone retains the queried goal") {
+    val p = constrained("tff(g1,conjecture,p). tff(g2,conjecture,q).", "$false", "skeptical")
+    for (sos <- Seq(true, false); goal <- p.goals) {
+      val proof = Prover.prove(p.theory, goal, sos).get.asInstanceOf[SkepticalProof]
+      assert(proof.steps(proof.root).rule.isInstanceOf[BooleanRule.Conflict])
+      assert(proof.goal == goal)
+      val block = TSTP(p, proof, "conflict.p")
+      assert(block.contains(s",conjecture,${goal.value.pretty},file('conflict.p',${goal.name})"))
+    }
+  }
+
   test("an external goal has fresh proof symbols and no spurious file reference") {
     val p = problem(1, "tff(g,conjecture,a).")
     val atom = Formula.Atom("io_out_1")
     val goal = Annotated("g", Formula.Or(atom, Formula.Not(atom)))
-    val text = TSTP(p, goal, Prover.prove(p.theory, goal).get, "input.p")
+    val proof = Prover.prove(p.theory, goal).get
+    val text = TSTP(p, proof, "input.p")
+    assert(text.contains(s",conjecture,${goal.value.pretty})."))
     assert(text.contains("io_x_out_1"))
     assert(!text.contains("file('input.p',g)"))
     val parsed = Using.resource(Source.fromString(text))(TPTPParser.problem(_))

@@ -5,7 +5,7 @@ import scala.collection.mutable
 
 /** Entry point for propositional I/O membership. Each call creates fresh search state. */
 object Prover {
-  /** Return evidence for the goal under the theory's output mode, or None after saturation.
+  /** Return a proof retaining the supplied theory and goal, or None after saturation.
     * The goal may be supplied independently of the original NXF document.
     */
   def prove(theory: Theory, goal: Annotated[Formula], sos: Boolean = true): Option[MembershipProof] = {
@@ -13,7 +13,7 @@ object Prover {
       case OutputMode.Unconstrained =>
         val search = SplitSearch(theory, goal.value, goal.name, sos, indexed = false)
         while (search.hasWork && search.terminals.isEmpty) search.advance()
-        search.terminals.headOption.map(UnconstrainedProof.apply)
+        search.terminals.headOption.map(UnconstrainedProof(theory, goal, _))
       case OutputMode.Credulous(_) => Constrained(theory, goal, sos).credulous()
       case OutputMode.Skeptical(constraints) => Constrained(theory, goal, sos).skeptical(constraints)
     }
