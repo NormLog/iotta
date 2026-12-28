@@ -12,7 +12,10 @@ import org.leoprover.iotta.tstp.TSTP
 object Main {
   private val usage = "Usage: iotta [--strategy age-size] [--sos|--no-sos] [--proof] [--timeout SECONDS] FILE|-"
 
-  /** Decide each conjecture, reporting SZS statuses and optional TSTP refutations. */
+  /** Decide each conjecture, reporting SZS statuses and optional TSTP refutations.
+    * The timeout covers the whole input file. A blocked write to standard output can
+    * delay timeout handling because status and proof output share the timer's lock.
+    */
   def main(args: Array[String]): Unit = {
     var file = ""
     var sos = true
@@ -34,6 +37,7 @@ object Main {
         it.next() match {
           case "--help" | "-h" =>
             println(usage)
+            println("Note: --timeout applies to the whole file. Blocked standard output can delay timeout handling.")
             return false
           case "--sos" => sos = true
           case "--no-sos" => sos = false
@@ -64,7 +68,7 @@ object Main {
       for (goal <- problem.goals) {
         val result = Prover.prove(problem.theory, goal, sos)
         val status = if (result.isDefined) "Theorem" else "CounterSatisfiable"
-        val block = result.filter(_ => proofs).map(TSTP(problem, goal, _, label))
+        val block = result.filter(_ => proofs).map(TSTP(problem, _, label))
         lock.synchronized {
           println(s"% SZS status $status for ${remaining.head}")
           block.foreach(println)
