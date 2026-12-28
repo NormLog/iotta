@@ -171,6 +171,17 @@ enum BooleanRule {
 /** A clause over retention literals, its justification and its SoS mark. */
 case class BooleanStep(clause: Set[RetentionLiteral], rule: BooleanRule, marked: Boolean)
 
+/** Follow premises backwards, then restore the original derivation order. */
+private def reachableIndices[Index: Ordering](root: Index)(premises: Index => Iterable[Index]): Vector[Index] = {
+  val needed = mutable.Set.empty[Index]
+  val todo = mutable.Stack(root)
+  while (todo.nonEmpty) {
+    val i = todo.pop()
+    if (needed.add(i)) premises(i).foreach(todo.push)
+  }
+  needed.toVector.sorted
+}
+
 /** A split derivation of a goal or conflict, with the output witness and symbol tables for replay. */
 case class Refutation(steps: Vector[Step], root: StepIndex, witness: StepIndex, selectors: SelectorCount,
                       atoms: Vector[String]) {
@@ -187,18 +198,10 @@ case class Refutation(steps: Vector[Step], root: StepIndex, witness: StepIndex, 
     }.toSet
   }
 
-  /** Indices of the root and all its premises in derivation order. */
-  private[iotta] def reachableSteps: Vector[StepIndex] = {
-    val needed = mutable.Set.empty[StepIndex]
-    val todo = mutable.Stack(root)
-    while (todo.nonEmpty) {
-      val i = todo.pop()
-      if (needed.add(i)) {
-        steps(i).parents.foreach(todo.push)
-        steps(i).admissionWitness.foreach(todo.push)
-      }
-    }
-    needed.toVector.sorted
+  /** Indices of the root and its ancestors, including admission witnesses, once each in derivation order. */
+  def reachableSteps: Vector[StepIndex] = reachableIndices(root) { i =>
+    val step = steps(i)
+    step.parents ++ step.admissionWitness
   }
 }
 
@@ -212,4 +215,14 @@ case class UnconstrainedProof(derivation: Refutation) extends MembershipProof
 case class CredulousProof(derivation: Refutation, certificate: Feasibility) extends MembershipProof
 
 /** A Boolean refutation excluding every repair that could falsify the goal. */
-case class SkepticalProof(steps: Vector[BooleanStep], root: BooleanStepIndex) extends MembershipProof
+case class SkepticalProof(steps: Vector[BooleanStep], root: BooleanStepIndex) extends MembershipProof {
+  /** Indices of the Boolean root and its ancestors, once each in derivation order.
+    * Each refutation cited by Conflict or Deny has its own step indices.
+    */
+  def reachableSteps: Vector[BooleanStepIndex] = reachableIndices(root) { i =>
+    steps(i).rule match {
+      case BooleanRule.Resolve(left, right, _) => List(left, right)
+      case _ => Nil
+    }
+  }
+}

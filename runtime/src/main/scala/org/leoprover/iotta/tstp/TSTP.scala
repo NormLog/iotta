@@ -158,23 +158,6 @@ object TSTP {
       emit(s"${prefix}closed($prefix$query,${indices(r.support)})", "iotta_close", Vector(ids(r.root)))
     }
 
-    private def booleanSteps(proof: SkepticalProof): Vector[BooleanStepIndex] = {
-      val needed = mutable.Set.empty[BooleanStepIndex]
-      val todo = mutable.Stack(proof.root)
-      while (todo.nonEmpty) {
-        val i = todo.pop()
-        if (needed.add(i)) {
-          proof.steps(i).rule match {
-            case BooleanRule.Resolve(l, r, _) =>
-              todo.push(l)
-              todo.push(r)
-            case _ => ()
-          }
-        }
-      }
-      needed.toVector.sorted
-    }
-
     private def skeptical(proof: SkepticalProof): Unit = {
       val ids = mutable.Map.empty[BooleanStepIndex, String]
 
@@ -190,7 +173,7 @@ object TSTP {
         else literals.toVector.sorted.map(l => (if (l < 0) "~ " else "") + s"${prefix}u${l.abs}").mkString(" | ")
       }
 
-      for (i <- booleanSteps(proof)) {
+      for (i <- proof.reachableSteps) {
         val step = proof.steps(i)
         val (rule, parents) = inference(step.rule)
         ids(i) = emit(clause(step.clause), rule, parents, asCNF = true)

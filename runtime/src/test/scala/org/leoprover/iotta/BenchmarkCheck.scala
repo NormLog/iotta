@@ -64,6 +64,7 @@ object BenchmarkCheck {
       }
     }
     val expected = used.result()
+    require(r.reachableSteps == visited.toVector.sorted)
     require(r.usedNorms == expected)
     require(r.support == (if (indexed) expected else Set.empty[NormIndex]))
   }

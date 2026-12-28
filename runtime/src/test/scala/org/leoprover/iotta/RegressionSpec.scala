@@ -50,6 +50,7 @@ class RegressionSpec extends AnyFunSuite {
       val tautology = Annotated("t", Formula.Const(true))
       val direct = Prover.prove(p.theory, tautology, sos).get.asInstanceOf[UnconstrainedProof]
       assert(direct.derivation.usedNorms.isEmpty)
+      assert(direct.derivation.reachableSteps == Vector(direct.derivation.root))
     }
   }
 
@@ -123,6 +124,7 @@ class RegressionSpec extends AnyFunSuite {
     for (sos <- Seq(true, false)) {
       val u = Prover.prove(plain.theory, plain.goals.head, sos).get.asInstanceOf[UnconstrainedProof].derivation
       assert(u.steps(u.root).parents.isEmpty && u.steps(u.root).admissionWitness.contains(u.witness))
+      assert(u.reachableSteps.contains(u.witness))
       assert(u.support.isEmpty && u.usedNorms == Set(1))
       assert(Prover.prove(p.theory, p.goals.head, sos).isEmpty)
       val ok = constrained(body, "", "credulous")
@@ -143,6 +145,22 @@ class RegressionSpec extends AnyFunSuite {
       assert(extensions.nonEmpty && extensions.forall(_.contains(",denial]")))
       assert(r.steps(r.root).clause.isEmpty)
     }
+  }
+
+  test("skeptical reachability skips unused clauses and visits a shared premise once") {
+    val p = constrained("""tff(n,axiom,{$$norm} @ ($true,p)). tff(m,axiom,{$$norm} @ ($true,q)).
+                          |tff(k,axiom,{$$norm} @ ($true,r)). tff(g,conjecture,q & r).""".stripMargin,
+      "~p", "skeptical")
+    val proof = Prover.prove(p.theory, p.goals.head).get.asInstanceOf[SkepticalProof]
+    val reachable = proof.reachableSteps
+    val resolutions = reachable.map(proof.steps).collect {
+      case BooleanStep(_, BooleanRule.Resolve(left, right, _), _) => (left, right)
+    }
+    val parents = resolutions.flatMap((left, right) => Vector(left, right))
+    assert(parents.distinct.size < parents.size)
+    assert(reachable == (parents :+ proof.root).distinct.sorted)
+    val extended = proof.copy(steps = proof.steps :+ proof.steps.head)
+    assert(extended.reachableSteps == reachable)
   }
 
   test("no repairs and empty norm bases for all operators") {
