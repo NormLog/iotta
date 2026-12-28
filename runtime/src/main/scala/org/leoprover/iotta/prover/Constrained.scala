@@ -3,13 +3,14 @@ package org.leoprover.iotta.prover
 import org.leoprover.iotta.*
 import scala.collection.mutable
 
-/** FIFO resolution over retention literals for skeptical membership. */
+/** Given-clause resolution over retention literals for skeptical membership. */
 private class BooleanSearch(sos: Boolean) {
   // Boolean proof steps in derivation order.
   private var steps = Vector.empty[BooleanStep]
   // Keep different SoS marks distinct during duplicate elimination.
   private val known = mutable.Set.empty[(Set[RetentionLiteral], Boolean)]
-  private val pending = mutable.Queue.empty[BooleanStepIndex]
+  // Boolean weight is the number of retention literals.
+  private val pending = SizeAgeQueue[BooleanStepIndex]()
   // Processed clauses indexed by their signed literals.
   private val partners = mutable.Map.empty[RetentionLiteral, mutable.ArrayBuffer[BooleanStepIndex]]
 
@@ -23,14 +24,14 @@ private class BooleanSearch(sos: Boolean) {
       val i = steps.size
       steps :+= BooleanStep(clause, rule, marked)
       if (clause.isEmpty) refutation = Some((steps, i))
-      else pending.enqueue(i)
+      else pending.enqueue(i, clause.size)
     }
   }
 
   /** Whether a Boolean clause awaits selection. */
   def hasWork: Boolean = pending.nonEmpty
 
-  /** Resolve the oldest pending Boolean clause with its processed partners. */
+  /** Resolve the selected Boolean clause with its processed partners. */
   def advance(): Unit = {
     val i = pending.dequeue()
     val step = steps(i)

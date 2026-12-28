@@ -29,9 +29,8 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
   private var steps = Vector.empty[Step]
   // A known subset of the support makes another split with the same mark redundant.
   private val known = mutable.Map.empty[(Split, Boolean), mutable.ArrayBuffer[Set[NormIndex]]]
-  // Insertion order supplies the oldest clause on every fifth selection.
-  private val pending = mutable.LinkedHashSet.empty[StepIndex]
-  private var selections = 0
+  // Split weights count propositional literals twice and selectors once.
+  private val pending = SizeAgeQueue[StepIndex]()
   // None denotes the selector domain shared by active splits of both sides.
   private val partners = mutable.Map.empty[(Option[Side], Pivot), mutable.ArrayBuffer[StepIndex]]
   // Output witnesses and empty input derivations can arrive in either order.
@@ -138,7 +137,7 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
     if (s.side == Side.Out) {
       if (s.active) registerOutput(i) else pendingOutput += 1
     }
-    if (!s.empty) pending += i
+    if (!s.empty) pending.enqueue(i, s.weight)
     Some(i)
   }
 
@@ -152,22 +151,14 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
     } else insert(step)
   }
 
-  private def select(): StepIndex = {
-    selections += 1
-    val i = if (selections % 5 == 0) pending.head else pending.minBy(j => (steps(j).split.weight, j))
-    pending -= i
-    val selected = steps(i).split
-    if (!selected.active && selected.side == Side.Out) pendingOutput -= 1
-    i
-  }
-
   /** Whether another selection could contribute to a terminal derivation. */
   def hasWork: Boolean = pending.nonEmpty && (witnesses.nonEmpty || pendingOutput > 0)
 
   /** Resolve one given clause with processed partners, then index it for later selections. */
   def advance(): Unit = {
-    val i = select()
+    val i = pending.dequeue()
     val selected = steps(i)
+    if (!selected.split.active && selected.split.side == Side.Out) pendingOutput -= 1
     val domain = Option.unless(selected.split.active)(selected.split.side)
     val pivots = selected.split.pivots
     for (pivot <- pivots.toVector.sorted; bucket <- partners.get((domain, -pivot)); j <- bucket) {
