@@ -215,7 +215,7 @@ case class Deny(terminal: Refutation) extends BooleanInference(Deny)
 object Extend extends Rule("iotta_extend")
 
 /** The feasible extension and the retained norm used in this instance. */
-case class Extend(certificate: Feasibility, index: NormIndex) extends BooleanInference(Extend)
+case class Extend(certificate: FeasibilityCertificate, index: NormIndex) extends BooleanInference(Extend)
 
 /** Binary resolution on Boolean clauses over norm retention. */
 object BooleanResolution extends Rule(Resolution.pretty, isResolution = true) {
@@ -286,7 +286,7 @@ case class UnconstrainedProof(theory: Theory, goal: Annotated[Formula], derivati
 
 /** A goal derivation whose supporting norms have a feasibility certificate. */
 case class CredulousProof(theory: Theory, goal: Annotated[Formula], derivation: Refutation,
-                          certificate: Feasibility) extends MembershipProof
+                          certificate: FeasibilityCertificate) extends MembershipProof
 
 /** A Boolean refutation excluding every repair that could falsify the goal. */
 case class SkepticalProof(theory: Theory, goal: Annotated[Formula], steps: Vector[BooleanStep],

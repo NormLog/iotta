@@ -178,12 +178,12 @@ class RegressionSpec extends AnyFunSuite {
     val body = """tff(h,hypothesis,a | b). tff(n,axiom,{$$norm} @ (a,p)).
                |tff(m,axiom,{$$norm} @ (b,p)). tff(g,conjecture,p).""".stripMargin
     val p = constrained(body, "~p", "credulous")
-    assert(Feasibility.find(p.theory, Set(1, 2)).exists(_.verifies(p.theory)))
-    assert(Feasibility.find(constrained(body, "~p", "credulous", op = 2).theory, Set(1, 2)).isEmpty)
+    assert(FeasibilityCertificate.find(p.theory, Set(1, 2)).exists(_.verifies(p.theory)))
+    assert(FeasibilityCertificate.find(constrained(body, "~p", "credulous", op = 2).theory, Set(1, 2)).isEmpty)
     val chain = "tff(n,axiom,{$$norm} @ ($true,b)). tff(m,axiom,{$$norm} @ (b,p)). tff(g,conjecture,p)."
     val withoutReuse = constrained(chain, "~p", "credulous")
-    assert(Feasibility.find(withoutReuse.theory, Set(1, 2)).exists(_.verifies(withoutReuse.theory)))
-    assert(Feasibility.find(constrained(chain, "~p", "credulous", op = 3).theory, Set(1, 2)).isEmpty)
+    assert(FeasibilityCertificate.find(withoutReuse.theory, Set(1, 2)).exists(_.verifies(withoutReuse.theory)))
+    assert(FeasibilityCertificate.find(constrained(chain, "~p", "credulous", op = 3).theory, Set(1, 2)).isEmpty)
   }
 
   test("materialized output keeps the singleton support of its norm") {

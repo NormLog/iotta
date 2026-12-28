@@ -2,7 +2,7 @@ package org.leoprover.iotta
 
 import leo.modules.input.TPTPParser
 import org.leoprover.iotta.Formula.*
-import org.leoprover.iotta.prover.{Feasibility, Prover}
+import org.leoprover.iotta.prover.{FeasibilityCertificate, Prover}
 import org.leoprover.iotta.tstp.TSTP
 import org.scalatest.funsuite.AnyFunSuite
 
@@ -44,7 +44,7 @@ class FormulaSpec extends AnyFunSuite {
           val expected = (table(i) == '1') != neg
           val actual = clauses.forall(_.exists(lit => v(converter.atomNames(lit.abs - 1)) == (lit > 0)))
           assert(actual == expected, s"CNF of $constraint at $v")
-          val cert = Feasibility(Set.empty, Set.empty, v, Vector.empty)
+          val cert = FeasibilityCertificate(Set.empty, Set.empty, v, Vector.empty)
           assert(cert.verifies(theory) == expected, s"certificate for $constraint at $v")
         }
       }

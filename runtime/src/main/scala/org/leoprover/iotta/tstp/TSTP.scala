@@ -103,7 +103,7 @@ object TSTP {
     // Consecutive identifiers span all embedded derivations in this refutation.
     private var count = 0
     // Several Extend steps can cite a single certificate.
-    private val certificates = mutable.Map.empty[Feasibility, String]
+    private val certificates = mutable.Map.empty[FeasibilityCertificate, String]
     private val context = Vector(sources.logic, sources.conjecture)
 
     private def atom(n: String): String = quote(prefix + "atom_" + n)
@@ -125,7 +125,7 @@ object TSTP {
       id
     }
 
-    private def certificate(c: Feasibility): String = certificates.getOrElseUpdate(c, {
+    private def certificate(c: FeasibilityCertificate): String = certificates.getOrElseUpdate(c, {
       val models = list(c.omittedModels.map(valuation))
       val record = s"${prefix}feas(${indices(c.retained)},${indices(c.selected)},${valuation(c.output)},$models)"
       val premises = Vector(sources.logic) ++ theory.inputs.map(n => sources.input(n.name)) ++

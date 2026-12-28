@@ -14,9 +14,20 @@ object Prover {
         val search = SplitSearch(theory, goal, sos, indexed = false)
         while (search.hasWork && search.terminals.isEmpty) search.advance()
         search.terminals.headOption.map(UnconstrainedProof(theory, goal, _))
-      case OutputMode.Credulous(_) => Constrained(theory, goal, sos).credulous()
-      case OutputMode.Skeptical(constraints) => Constrained(theory, goal, sos).skeptical(constraints)
+      case OutputMode.Credulous(_) => ConstrainedSearch(theory, goal, sos).credulous()
+      case OutputMode.Skeptical(constraints) => ConstrainedSearch(theory, goal, sos).skeptical(constraints)
     }
+  }
+}
+
+/** Redundancy checks for norm-indexed split resolution. */
+private object SplitSearch {
+  /** Insert a support if it is minimal, removing its strict supersets from the index. */
+  def addMinimalSupport(supports: mutable.ArrayBuffer[Set[NormIndex]], candidate: Set[NormIndex]): Boolean = {
+    if (supports.exists(_.subsetOf(candidate))) return false
+    supports.filterInPlace(existing => !candidate.subsetOf(existing))
+    supports += candidate
+    true
   }
 }
 
@@ -27,7 +38,7 @@ private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolea
   private val logic = theory.logic.value
   // Derivations refer to earlier steps by position.
   private var steps = Vector.empty[Step]
-  // A known subset of the support makes another split with the same mark redundant.
+  // Only minimal supports are indexed. Earlier derivations keep their step indices.
   private val known = mutable.Map.empty[(Split, Boolean), mutable.ArrayBuffer[Set[NormIndex]]]
   // Split weights count propositional literals twice and selectors once.
   private val pending = SizeAgeQueue[StepIndex]()
@@ -108,8 +119,7 @@ private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolea
   private def insert(step: Step): Option[Premise] = {
     val s = step.split
     val supports = known.getOrElseUpdate((s, step.marked), mutable.ArrayBuffer.empty)
-    if (supports.exists(_.subsetOf(step.support))) return None
-    supports += step.support
+    if (!SplitSearch.addMinimalSupport(supports, step.support)) return None
     val i = record(step)
     if (s.side == Side.Out) {
       if (s.active) registerOutput(i) else pendingOutput += 1

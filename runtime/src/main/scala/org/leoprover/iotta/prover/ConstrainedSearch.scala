@@ -48,23 +48,23 @@ private class BooleanSearch(sos: Boolean) {
 }
 
 /** Combines norm-indexed goal derivations with feasibility searches for one query. */
-private class Constrained(theory: Theory, goal: Annotated[Formula], sos: Boolean) {
+private class ConstrainedSearch(theory: Theory, goal: Annotated[Formula], sos: Boolean) {
   // Terminal supports determine which norm sets can establish the goal.
   private val query = SplitSearch(theory, goal, sos, indexed = true)
   // Rotate between the retained sets awaiting feasibility certificates.
-  private val certificates = Feasibility.Searches(theory)
+  private val feasibility = FeasibilitySearch(theory)
 
   /** Find a goal derivation with a feasible support. */
   def credulous(): Option[CredulousProof] = {
     val terminals = mutable.Map.empty[Set[NormIndex], Refutation]
-    while (query.terminals.nonEmpty || query.hasWork || certificates.hasWork) {
+    while (query.terminals.nonEmpty || query.hasWork || feasibility.hasWork) {
       if (query.terminals.nonEmpty) {
         val terminal = query.terminals.dequeue()
         terminals(terminal.support) = terminal
-        certificates.schedule(terminal.support)
+        feasibility.schedule(terminal.support)
       } else if (query.hasWork) query.advance()
-      if (certificates.hasWork) {
-        certificates.advance() match {
+      if (feasibility.hasWork) {
+        feasibility.advance() match {
           case Some(cert) => return Some(CredulousProof(theory, goal, terminals(cert.retained), cert))
           case None => ()
         }
@@ -93,16 +93,16 @@ private class Constrained(theory: Theory, goal: Annotated[Formula], sos: Boolean
     }
 
     def extend(): Unit = {
-      if (candidates.hasNext) certificates.schedule(candidates.next())
-      if (certificates.hasWork) {
-        for (cert <- certificates.advance(); i <- cert.retained) {
+      if (candidates.hasNext) feasibility.schedule(candidates.next())
+      if (feasibility.hasWork) {
+        for (cert <- feasibility.advance(); i <- cert.retained) {
           bool.offer((all -- cert.retained) + i, Extend(cert, i))
         }
       }
     }
 
     // Interleave the four finite searches to avoid exhausting any one of them first.
-    def hasWork: Boolean = work(query) || work(conflict) || bool.hasWork || candidates.hasNext || certificates.hasWork
+    def hasWork: Boolean = work(query) || work(conflict) || bool.hasWork || candidates.hasNext || feasibility.hasWork
 
     while (bool.refutation.isEmpty && hasWork) {
       advance(query, Deny.apply)
