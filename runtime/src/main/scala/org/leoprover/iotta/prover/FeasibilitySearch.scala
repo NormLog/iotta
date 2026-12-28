@@ -25,32 +25,10 @@ private[prover] final class FeasibilitySearch(theory: Theory) {
     result
   }
 
-  private def model(fs: Vector[Formula]): Option[Set[String]] = {
-    val converter = Clausification()
-    val clauses = fs.iterator.flatMap(converter.toCNF(_, neg = false)).toSet
-
-    def search(rest: Set[Set[Literal]], positive: Set[AtomId]): Option[Set[AtomId]] = {
-      if (rest.isEmpty) return Some(positive)
-      if (rest.contains(Set.empty[Literal])) return None
-      val shortest = rest.minBy(_.size)
-      val lit = shortest.head
-
-      def assign(l: Literal): Option[Set[AtomId]] = {
-        val remaining = rest.collect { case c if !c(l) => c - (-l) }
-        search(remaining, if (l > 0) positive + l else positive)
-      }
-
-      val first = assign(lit)
-      if (shortest.size == 1) first else first.orElse(assign(-lit))
-    }
-
-    search(clauses, Set.empty).map(converter.decodeValuation)
-  }
-
   private def checkSelection(retained: Set[NormIndex], selected: Set[NormIndex]): Option[FeasibilityCertificate] = {
     val valuations = Vector.newBuilder[Set[String]]
     val ok = FeasibilityCertificate.conditions(theory, retained, selected).forall { fs =>
-      model(fs).exists { valuation =>
+      ModelFinder.find(fs).exists { valuation =>
         valuations += valuation
         true
       }

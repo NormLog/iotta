@@ -174,6 +174,18 @@ class RegressionSpec extends AnyFunSuite {
     }
   }
 
+  test("certificate search accepts exactly the one-based norm indices of the theory") {
+    val theory = constrained("tff(n,axiom,{$$norm} @ ($true,p)).", "", "credulous").theory
+    assert(FeasibilityCertificate.find(theory, Set(1)).exists(_.verifies(theory)))
+    for (i <- Seq(-1, 0, 2)) {
+      val error = intercept[IllegalArgumentException](FeasibilityCertificate.find(theory, Set(1, i)))
+      assert(error.getMessage.contains(s"norm index $i"))
+    }
+    val empty = theory.copy(norms = Vector.empty)
+    assert(FeasibilityCertificate.find(empty, Set.empty).exists(_.verifies(empty)))
+    intercept[IllegalArgumentException](FeasibilityCertificate.find(empty, Set(1)))
+  }
+
   test("omissions require a joint valuation only with Case, and reused heads constrain it") {
     val body = """tff(h,hypothesis,a | b). tff(n,axiom,{$$norm} @ (a,p)).
                |tff(m,axiom,{$$norm} @ (b,p)). tff(g,conjecture,p).""".stripMargin
