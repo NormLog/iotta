@@ -50,7 +50,7 @@ object Feasibility {
       case OutputMode.Skeptical(cs) => cs
     }
     val background = if (logic.throughput) input else Vector.empty
-    val material = if (logic.operator.cases && logic.throughput) {
+    val material = if (Materialization.enabled(logic)) {
       retained.toVector.sorted.map { i =>
         val n = norm(i)
         Implies(n.body, n.head)

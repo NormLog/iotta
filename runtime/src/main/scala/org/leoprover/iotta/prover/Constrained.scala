@@ -37,7 +37,9 @@ private class BooleanSearch(sos: Boolean) {
     for (lit <- step.clause; bucket <- partners.get(-lit); j <- bucket) {
       val other = steps(j)
       if (!sos || step.marked || other.marked) {
-        offer((step.clause - lit) ++ (other.clause - (-lit)), BooleanRule.Resolve(i, j, lit))
+        BooleanResolution(step.clause, other.clause, lit).foreach { clause =>
+          offer(clause, BooleanRule.Resolve(i, j, lit))
+        }
       }
     }
     for (lit <- step.clause) partners.getOrElseUpdate(lit, mutable.ArrayBuffer.empty) += i

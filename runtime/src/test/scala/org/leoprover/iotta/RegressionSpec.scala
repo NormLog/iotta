@@ -186,6 +186,67 @@ class RegressionSpec extends AnyFunSuite {
     }
   }
 
+  test("split properties distinguish the selector and propositional components") {
+    val split = Split(Side.In, Set(1), Set(-1, 2))
+    assert(!split.active && !split.empty && !split.tautological)
+    assert(split.weight == 5)
+    assert(split.copy(guard = Set(1, -1)).tautological)
+    assert(split.copy(clause = Set(2, -2)).tautological)
+    val active = split.copy(clause = Set.empty)
+    assert(active.active && !active.empty && active.weight == 1)
+    val empty = active.copy(guard = Set.empty)
+    assert(empty.empty && empty.weight == 0 && !empty.tautological)
+  }
+
+  test("reuse copies only initial heads and preserves the selector") {
+    val head = Step(Split(Side.Out, Set(-1), Set(3)), Rule.Head, Vector.empty, Some("n"), marked = false)
+    val expected = (Split(Side.In, Set(-1), Set(3)), Rule.Reuse)
+    for (op <- OutOperator.values) {
+      val result = Reuse(head, Logic(op, throughput = false))
+      if (op == OutOperator.Out3 || op == OutOperator.Out4) assert(result.contains(expected))
+      else assert(result.isEmpty)
+    }
+    val logic = Logic(OutOperator.Out4, throughput = true)
+    assert(Reuse(head.copy(rule = Rule.OutResolution), logic).isEmpty)
+    assert(Reuse(head.copy(split = head.split.copy(side = Side.In)), logic).isEmpty)
+    assert(Reuse(head.copy(split = head.split.copy(guard = Set(1))), logic).isEmpty)
+  }
+
+  test("throughput reads input clauses directly, including the empty clause") {
+    for (op <- OutOperator.values; clause <- Seq(Set.empty[Literal], Set(1, -2))) {
+      assert(Throughput(clause, Logic(op, throughput = false)).isEmpty)
+      val expected = (Split(Side.Out, Set.empty, clause), Rule.ThroughputInput)
+      assert(Throughput(clause, Logic(op, throughput = true)).contains(expected))
+    }
+    check(problem(1, "tff(i,hypothesis,$false). tff(g,conjecture,p).", throughput = true), true)
+  }
+
+  test("materialization requires initial sources of the same norm, Case and throughput") {
+    val body = Step(Split(Side.In, Set(1), Set(-2)), Rule.DeniedBody, Vector.empty, Some("n"), marked = false)
+    val head = Step(Split(Side.Out, Set(-1), Set(3)), Rule.Head, Vector.empty, Some("n"), marked = false)
+    val expected = (Split(Side.Out, Set.empty, Set(-2, 3)), Rule.Materialize)
+    for (op <- OutOperator.values; through <- Seq(false, true)) {
+      val result = Materialization(body, head, Logic(op, through))
+      if (through && (op == OutOperator.Out2 || op == OutOperator.Out4)) assert(result.contains(expected))
+      else assert(result.isEmpty)
+    }
+    val logic = Logic(OutOperator.Out2, throughput = true)
+    assert(Materialization(body.copy(source = Some("m")), head, logic).isEmpty)
+    assert(Materialization(body.copy(split = body.split.copy(guard = Set(2))), head, logic).isEmpty)
+    assert(Materialization(body.copy(rule = Rule.InResolution), head, logic).isEmpty)
+    assert(Materialization(body, head.copy(rule = Rule.OutResolution), logic).isEmpty)
+  }
+
+  test("Boolean resolution checks the signed pivot and can derive the empty clause") {
+    val left = Set(1, -2)
+    val right = Set(2, 3)
+    assert(BooleanResolution(left, right, -2).contains(Set(1, 3)))
+    assert(BooleanResolution(right, left, 2).contains(Set(1, 3)))
+    assert(BooleanResolution(left, right, 2).isEmpty)
+    assert(BooleanResolution(left, right, 1).isEmpty)
+    assert(BooleanResolution(Set(-1), Set(1), -1).contains(Set.empty))
+  }
+
   test("only out2 and out4 admit multiple positive selectors by case resolution") {
     val left = Split(Side.In, Set(1), Set(3))
     val right = Split(Side.In, Set(2), Set(-3))

@@ -14,7 +14,7 @@ object BenchmarkCheck {
   private def checkSplit(theory: Theory, r: Refutation, indexed: Boolean): Unit = {
     val norms = theory.norms.zipWithIndex.map((n, i) => n.name -> (i + 1)).toMap
     val root = r.steps(r.root).split
-    require(root.clause.isEmpty && root.guard.isEmpty)
+    require(root.empty)
     val todo = mutable.Stack(r.root)
     val visited = mutable.Set.empty[StepIndex]
     while (todo.nonEmpty) {
@@ -22,7 +22,7 @@ object BenchmarkCheck {
       if (visited.add(i)) {
         val step = r.steps(i)
         val s = step.split
-        val emptyInput = s.side == Side.In && s.guard.isEmpty && s.clause.isEmpty
+        val emptyInput = s.side == Side.In && s.empty
         require(step.admissionWitness.isDefined == emptyInput)
         step.admissionWitness.foreach { w =>
           require(r.steps(w).split.side == Side.Out && r.steps(w).split.active && w == r.witness)
@@ -34,13 +34,27 @@ object BenchmarkCheck {
           case _ => Set.empty[NormIndex]
         }
         require(step.support == sources ++ parents.flatMap(j => r.steps(j).support))
-        if (step.rule.isResolution) {
-          require(step.parents.size == 2)
-          val left = r.steps(step.parents.head).split
-          val right = r.steps(step.parents.last).split
-          require(left.pivots.exists { pivot =>
-            Resolution(left, right, pivot, theory.logic.value.operator).contains((s, step.rule))
-          })
+        val logic = theory.logic.value
+        step.rule match {
+          case Rule.Reuse =>
+            require(step.parents.size == 1)
+            require(Reuse(r.steps(step.parents.head), logic).contains((s, step.rule)))
+          case Rule.ThroughputInput =>
+            require(step.parents.isEmpty && step.source.exists(name => theory.inputs.exists(_.name == name)))
+            require(Throughput(s.clause, logic).contains((s, step.rule)))
+          case Rule.Materialize =>
+            require(step.parents.size == 2)
+            val body = r.steps(step.parents.head)
+            val head = r.steps(step.parents.last)
+            require(Materialization(body, head, logic).contains((s, step.rule)))
+          case rule if rule.isResolution =>
+            require(step.parents.size == 2)
+            val left = r.steps(step.parents.head).split
+            val right = r.steps(step.parents.last).split
+            require(left.pivots.exists { pivot =>
+              Resolution(left, right, pivot, logic.operator).contains((s, rule))
+            })
+          case _ => ()
         }
         parents.foreach(todo.push)
       }

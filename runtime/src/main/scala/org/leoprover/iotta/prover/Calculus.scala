@@ -1,7 +1,7 @@
 package org.leoprover.iotta.prover
 
 import leo.datastructures.Pretty
-import org.leoprover.iotta.{Literal, NormIndex, OutOperator}
+import org.leoprover.iotta.{Literal, Logic, NormIndex, OutOperator}
 
 /** Number of selector atoms, one for each norm in the theory. */
 type SelectorCount = Int
@@ -30,7 +30,7 @@ enum Rule extends Pretty {
   /** Whether this step resolves two complementary literals. */
   def isResolution: Boolean = this match {
     case OutResolution | InResolution | CaseResolution | SelectorResolution => true
-    case Head | DeniedBody | Input | DeniedGoal | Reuse | ThroughputInput | Materialize => false
+    case Head | DeniedBody | Input | DeniedGoal | Rule.Reuse | ThroughputInput | Materialize => false
   }
 
   /** Inference name used in TSTP proofs. */
@@ -39,7 +39,7 @@ enum Rule extends Pretty {
     case DeniedBody => "iotta_denied_body"
     case Input => "iotta_input"
     case DeniedGoal => "iotta_denied_goal"
-    case Reuse => "iotta_reuse"
+    case Rule.Reuse => "iotta_reuse"
     case ThroughputInput => "iotta_throughput_input"
     case Materialize => "iotta_materialize"
     case OutResolution => "iotta_out_resolution"
@@ -59,8 +59,53 @@ case class Split(side: Side, guard: Set[SelectorLiteral], clause: Set[Literal]) 
   /** An empty propositional component enables resolution on the guard. */
   def active: Boolean = clause.isEmpty
 
+  /** Both the selector guard and the propositional clause are empty. */
+  def empty: Boolean = active && guard.isEmpty
+
+  /** Whether the guard or clause contains a complementary pair. */
+  def tautological: Boolean = guard.exists(i => guard(-i)) || clause.exists(i => clause(-i))
+
+  /** Selection weight, counting each propositional literal twice. */
+  def weight: Int = 2 * clause.size + guard.size
+
   /** Literals available as pivots in this split clause. */
   def pivots: Set[Pivot] = if (active) guard else clause
+}
+
+/** Reuse of an initial norm head on the input side. */
+object Reuse {
+  /** Preserve the head's guard and clause for out3 and out4. */
+  def apply(head: Step, logic: Logic): Option[(Split, Rule)] = {
+    Option.when(logic.operator.reuse && head.initialHead) {
+      (head.split.copy(side = Side.In), Rule.Reuse)
+    }
+  }
+}
+
+/** Throughput reads directly from the CNF of the input. */
+object Throughput {
+  /** Copy an input source clause to the output, even when the clause is empty. */
+  def apply(clause: Set[Literal], logic: Logic): Option[(Split, Rule)] = {
+    Option.when(logic.throughput) {
+      (Split(Side.Out, Set.empty, clause), Rule.ThroughputInput)
+    }
+  }
+}
+
+/** Materialization of a norm as an unguarded implication on the output side. */
+object Materialization {
+  /** Whether the search needs to enumerate pairs of body and head clauses. */
+  def enabled(logic: Logic): Boolean = logic.operator.cases && logic.throughput
+
+  /** Combine one initial denied-body clause with one initial head of the same norm. */
+  def apply(deniedBody: Step, head: Step, logic: Logic): Option[(Split, Rule)] = {
+    if (!enabled(logic) || !head.initialHead) return None
+    val body = deniedBody.split
+    if (deniedBody.rule != Rule.DeniedBody || deniedBody.parents.nonEmpty || body.side != Side.In) return None
+    Option.when(deniedBody.source == head.source && body.guard == Set(-head.split.guard.head)) {
+      (Split(Side.Out, Set.empty, body.clause ++ head.split.clause), Rule.Materialize)
+    }
+  }
 }
 
 /** Binary split resolution, independent of clause selection and set of support. */
@@ -94,7 +139,24 @@ object Resolution {
   * An empty input split also records the output witness required for admission.
   */
 case class Step(split: Split, rule: Rule, parents: Vector[StepIndex], source: Option[String], marked: Boolean,
-                support: Set[NormIndex] = Set.empty, admissionWitness: Option[StepIndex] = None)
+                support: Set[NormIndex] = Set.empty, admissionWitness: Option[StepIndex] = None) {
+  /** Only initial head occurrences qualify for reuse and materialization. */
+  private[prover] def initialHead: Boolean = {
+    rule == Rule.Head && source.nonEmpty && parents.isEmpty && split.side == Side.Out &&
+      split.guard.size == 1 && split.guard.head < 0
+  }
+}
+
+/** Binary resolution on Boolean clauses over norm retention. */
+object BooleanResolution {
+  /** Resolve on the signed pivot of the left premise if its complement occurs on the right. */
+  def apply(left: Set[RetentionLiteral], right: Set[RetentionLiteral],
+            pivot: RetentionLiteral): Option[Set[RetentionLiteral]] = {
+    Option.when(left(pivot) && right(-pivot)) {
+      (left - pivot) ++ (right - (-pivot))
+    }
+  }
+}
 
 /** Evidence for a clause in the Boolean refutation of a skeptical counterexample. */
 enum BooleanRule {

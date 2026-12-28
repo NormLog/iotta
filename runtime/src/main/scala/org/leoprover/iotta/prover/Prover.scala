@@ -51,8 +51,8 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
     for ((norm, j) <- theory.norms.zipWithIndex) seedNorm(norm, j + 1)
     for (in <- theory.inputs; clause <- converter.toCNF(in.value, neg = false)) {
       offer(Split(Side.In, Set.empty, clause), Rule.Input, source = Some(in.name))
-      if (logic.throughput) {
-        offer(Split(Side.Out, Set.empty, clause), Rule.ThroughputInput, source = Some(in.name))
+      Throughput(clause, logic).foreach { case (split, rule) =>
+        offer(split, rule, source = Some(in.name))
       }
     }
     for (clause <- converter.toCNF(query, neg = true)) {
@@ -74,15 +74,16 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
 
     val heads = sources(norm.value.head, Side.Out)
     val bodies = sources(norm.value.body, Side.In)
-    if (logic.operator.reuse) {
-      for (h <- heads) {
-        offer(steps(h).split.copy(side = Side.In), Rule.Reuse, Vector(h), support = support)
+    for (h <- heads) {
+      Reuse(steps(h), logic).foreach { case (split, rule) =>
+        offer(split, rule, Vector(h), support = support)
       }
     }
-    if (logic.operator.cases && logic.throughput) {
+    if (Materialization.enabled(logic)) {
       for (b <- bodies; h <- heads) {
-        val material = steps(b).split.clause ++ steps(h).split.clause
-        offer(Split(Side.Out, Set.empty, material), Rule.Materialize, Vector(b, h), support = support)
+        Materialization(steps(b), steps(h), logic).foreach { case (split, rule) =>
+          offer(split, rule, Vector(b, h), support = support)
+        }
       }
     }
   }
@@ -118,7 +119,7 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
       witnesses(step.support) = i
       justifications.values.foreach(admit(_, i))
     }
-    if (step.split.guard.isEmpty && closed.add(step.support)) terminal(i, i)
+    if (step.split.empty && closed.add(step.support)) terminal(i, i)
   }
 
   private def marked(s: Split, rule: Rule): Boolean = {
@@ -137,15 +138,15 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
     if (s.side == Side.Out) {
       if (s.active) registerOutput(i) else pendingOutput += 1
     }
-    if (s.pivots.nonEmpty) pending += i
+    if (!s.empty) pending += i
     Some(i)
   }
 
   private def offer(s: Split, rule: Rule, parents: Vector[StepIndex] = Vector.empty,
                     source: Option[String] = None, support: Set[NormIndex] = Set.empty): Option[StepIndex] = {
-    if (s.guard.exists(i => s.guard(-i)) || s.clause.exists(i => s.clause(-i))) return None
+    if (s.tautological) return None
     val step = Step(s, rule, parents, source, marked(s, rule), support)
-    if (s.side == Side.In && s.active && s.guard.isEmpty) {
+    if (s.side == Side.In && s.empty) {
       registerInput(step)
       None
     } else insert(step)
@@ -153,10 +154,7 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
 
   private def select(): StepIndex = {
     selections += 1
-    val i = if (selections % 5 == 0) pending.head else pending.minBy { j =>
-      val s = steps(j).split
-      (2 * s.clause.size + s.guard.size, j)
-    }
+    val i = if (selections % 5 == 0) pending.head else pending.minBy(j => (steps(j).split.weight, j))
     pending -= i
     val selected = steps(i).split
     if (!selected.active && selected.side == Side.Out) pendingOutput -= 1
