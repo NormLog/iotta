@@ -18,11 +18,11 @@ private class BooleanSearch(sos: Boolean) {
   var refutation = Option.empty[(Vector[BooleanStep], BooleanStepIndex)]
 
   /** Add a new non-tautological clause or record a completed refutation. */
-  def offer(clause: Set[RetentionLiteral], rule: BooleanRule): Unit = {
-    val marked = sos && (rule.isInstanceOf[BooleanRule.Resolve] || clause.forall(_ > 0))
+  def offer(clause: Set[RetentionLiteral], inference: BooleanInference): Unit = {
+    val marked = sos && (inference.rule.isResolution || clause.forall(_ > 0))
     if (refutation.isEmpty && !clause.exists(i => clause(-i)) && known.add((clause, marked))) {
       val i = steps.size
-      steps :+= BooleanStep(clause, rule, marked)
+      steps :+= BooleanStep(clause, inference, marked)
       if (clause.isEmpty) refutation = Some((steps, i))
       else pending.enqueue(i, clause.size)
     }
@@ -39,7 +39,7 @@ private class BooleanSearch(sos: Boolean) {
       val other = steps(j)
       if (!sos || step.marked || other.marked) {
         BooleanResolution(step.clause, other.clause, lit).foreach { clause =>
-          offer(clause, BooleanRule.Resolve(i, j, lit))
+          offer(clause, BooleanResolution(i, j, lit))
         }
       }
     }
@@ -50,7 +50,7 @@ private class BooleanSearch(sos: Boolean) {
 /** Combines norm-indexed goal derivations with feasibility searches for one query. */
 private class Constrained(theory: Theory, goal: Annotated[Formula], sos: Boolean) {
   // Terminal supports determine which norm sets can establish the goal.
-  private val query = SplitSearch(theory, goal.value, goal.name, sos, indexed = true)
+  private val query = SplitSearch(theory, goal, sos, indexed = true)
   // Rotate between the retained sets awaiting feasibility certificates.
   private val certificates = Feasibility.Searches(theory)
 
@@ -76,7 +76,8 @@ private class Constrained(theory: Theory, goal: Annotated[Formula], sos: Boolean
   /** Refute the existence of a maximal feasible set failing to establish the goal. */
   def skeptical(constraints: Vector[Formula]): Option[SkepticalProof] = {
     val conjunction = constraints.reduceOption(Formula.And.apply).getOrElse(Formula.Const(true))
-    val conflict = SplitSearch(theory, Formula.Not(conjunction), theory.logic.name, sos, indexed = true)
+    val conflictGoal = Annotated(theory.logic.name, Formula.Not(conjunction))
+    val conflict = SplitSearch(theory, conflictGoal, sos, indexed = true)
     val bool = BooleanSearch(sos)
     val all: Set[NormIndex] = (1 to theory.norms.size).toSet
     // The empty retained set has no Extend instance.
@@ -84,7 +85,7 @@ private class Constrained(theory: Theory, goal: Annotated[Formula], sos: Boolean
 
     def work(search: SplitSearch): Boolean = search.hasWork || search.terminals.nonEmpty
 
-    def advance(search: SplitSearch, source: Refutation => BooleanRule): Unit = {
+    def advance(search: SplitSearch, source: Refutation => BooleanInference): Unit = {
       if (search.terminals.nonEmpty) {
         val terminal = search.terminals.dequeue()
         bool.offer(terminal.support.map(-_), source(terminal))
@@ -95,7 +96,7 @@ private class Constrained(theory: Theory, goal: Annotated[Formula], sos: Boolean
       if (candidates.hasNext) certificates.schedule(candidates.next())
       if (certificates.hasWork) {
         for (cert <- certificates.advance(); i <- cert.retained) {
-          bool.offer((all -- cert.retained) + i, BooleanRule.Extend(cert, i))
+          bool.offer((all -- cert.retained) + i, Extend(cert, i))
         }
       }
     }
@@ -104,8 +105,8 @@ private class Constrained(theory: Theory, goal: Annotated[Formula], sos: Boolean
     def hasWork: Boolean = work(query) || work(conflict) || bool.hasWork || candidates.hasNext || certificates.hasWork
 
     while (bool.refutation.isEmpty && hasWork) {
-      advance(query, BooleanRule.Deny.apply)
-      advance(conflict, BooleanRule.Conflict.apply)
+      advance(query, Deny.apply)
+      advance(conflict, Conflict.apply)
       if (bool.refutation.isEmpty) extend()
       if (bool.refutation.isEmpty && bool.hasWork) bool.advance()
     }

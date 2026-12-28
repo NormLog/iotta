@@ -13,6 +13,15 @@ import org.leoprover.iotta.prover.*
 object BenchmarkCheck {
   private def checkSplit(theory: Theory, r: Refutation, indexed: Boolean): Unit = {
     val norms = theory.norms.zipWithIndex.map((n, i) => n.name -> (i + 1)).toMap
+    def premise(i: StepIndex): Premise = (i, r.steps(i))
+
+    // Throughput cites a declaration, even when no input step was recorded.
+    lazy val inputs = {
+      val cnf = Clausification()
+      r.atoms.foreach(name => cnf.toCNF(Formula.Atom(name), neg = false))
+      theory.inputs.flatMap(Input(_, cnf))
+    }
+
     val root = r.steps(r.root).split
     require(root.empty)
     val todo = mutable.Stack(r.root)
@@ -31,32 +40,34 @@ object BenchmarkCheck {
         val parents = step.parents ++ step.admissionWitness
         require(parents.forall(_ < i))
         val sources = step.rule match {
-          case Rule.Head | Rule.DeniedBody =>
+          case Head | DeniedBody =>
             val norm = norms(step.source.get)
             used += norm
             if (indexed) Set(norm) else Set.empty[NormIndex]
           case _ => Set.empty[NormIndex]
         }
-        require(step.support == sources ++ parents.flatMap(j => r.steps(j).support))
+        val support = sources ++ step.parents.flatMap(j => r.steps(j).support)
+        require(step.support == support ++ step.admissionWitness.toSet.flatMap(j => r.steps(j).support))
+        // The search marks the candidate and attaches any admission witness after the inference.
+        val candidate = step.copy(marked = false, support = support, admissionWitness = None)
         val logic = theory.logic.value
         step.rule match {
-          case Rule.Reuse =>
+          case Reuse =>
             require(step.parents.size == 1)
-            require(Reuse(r.steps(step.parents.head), logic).contains((s, step.rule)))
-          case Rule.ThroughputInput =>
-            require(step.parents.isEmpty && step.source.exists(name => theory.inputs.exists(_.name == name)))
-            require(Throughput(s.clause, logic).contains((s, step.rule)))
-          case Rule.Materialize =>
+            require(Reuse(premise(step.parents.head), logic).contains(candidate))
+          case Throughput =>
+            require(inputs.exists(input => Throughput(input, logic).contains(candidate)))
+          case Materialization =>
             require(step.parents.size == 2)
-            val body = r.steps(step.parents.head)
-            val head = r.steps(step.parents.last)
-            require(Materialization(body, head, logic).contains((s, step.rule)))
+            val body = premise(step.parents.head)
+            val head = premise(step.parents.last)
+            require(Materialization(body, head, logic).contains(candidate))
           case rule if rule.isResolution =>
             require(step.parents.size == 2)
-            val left = r.steps(step.parents.head).split
-            val right = r.steps(step.parents.last).split
-            require(left.pivots.exists { pivot =>
-              Resolution(left, right, pivot, logic.operator).contains((s, rule))
+            val left = premise(step.parents.head)
+            val right = premise(step.parents.last)
+            require(left._2.split.pivots.exists { pivot =>
+              Resolution(left, right, pivot, logic.operator).contains(candidate)
             })
           case _ => ()
         }
@@ -80,18 +91,18 @@ object BenchmarkCheck {
     case s: SkepticalProof =>
       require(theory.logic.value.mode.isInstanceOf[OutputMode.Skeptical])
       for (step <- s.steps) {
-        step.rule match {
-          case BooleanRule.Extend(c, i) =>
+        step.inference match {
+          case Extend(c, i) =>
             require(c.retained(i) && c.verifies(theory))
             require(step.clause == ((1 to theory.norms.size).toSet -- c.retained) + i)
-          case BooleanRule.Resolve(l, r, k) =>
+          case BooleanResolution(l, r, k) =>
             val a = s.steps(l).clause
             val b = s.steps(r).clause
             require(a(k) && b(-k) && step.clause == ((a - k) ++ (b - (-k))))
-          case BooleanRule.Conflict(t) =>
+          case Conflict(t) =>
             checkSplit(theory, t, indexed = true)
             require(step.clause == t.support.map(-_))
-          case BooleanRule.Deny(t) =>
+          case Deny(t) =>
             checkSplit(theory, t, indexed = true)
             require(step.clause == t.support.map(-_))
         }

@@ -1,7 +1,7 @@
 package org.leoprover.iotta.tstp
 
 import leo.datastructures.TPTP
-import org.leoprover.iotta.prover.Rule
+import org.leoprover.iotta.prover.{DeniedBody, DeniedGoal, Head, Input, Rule, Throughput}
 import org.leoprover.iotta.{Annotated, Formula, Problem}
 
 /** Assigns proof-local identifiers to declarations and records their NXF provenance. */
@@ -27,9 +27,9 @@ private[tstp] final class TSTPSourceIndex(problem: Problem, goal: Annotated[Form
 
   /** Look up the declaration supplying an initial split clause. */
   def source(rule: Rule, name: String): String = rule match {
-    case Rule.Input | Rule.ThroughputInput => input(name)
-    case Rule.DeniedGoal => conjecture
-    case Rule.Head | Rule.DeniedBody => norm(name)
+    case Input | Throughput => input(name)
+    case DeniedGoal => conjecture
+    case Head | DeniedBody => norm(name)
     case _ => throw IllegalArgumentException(s"Derived rule $rule has no source declaration")
   }
 

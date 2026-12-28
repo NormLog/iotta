@@ -40,14 +40,15 @@ class SizeAgeQueueSpec extends AnyFunSuite {
     val both = Feasibility.find(theory, Set(1, 2)).get
     for (sos <- Seq(true, false)) {
       val search = BooleanSearch(sos)
-      search.offer(Set(1, 2), BooleanRule.Extend(proof.certificate, 1))
-      search.offer(Set(1), BooleanRule.Extend(both, 1))
-      search.offer(Set(-1), BooleanRule.Deny(proof.derivation))
+      search.offer(Set(1, 2), Extend(proof.certificate, 1))
+      search.offer(Set(1), Extend(both, 1))
+      search.offer(Set(-1), Deny(proof.derivation))
       search.advance()
       search.advance()
       val (steps, root) = search.refutation.get
       assert(steps(root).clause.isEmpty)
-      assert(steps(root).rule == BooleanRule.Resolve(2, 1, -1))
+      assert(steps(root).rule == BooleanResolution)
+      assert(steps(root).inference == BooleanResolution(2, 1, -1))
     }
   }
 }

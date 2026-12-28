@@ -11,7 +11,7 @@ object Prover {
   def prove(theory: Theory, goal: Annotated[Formula], sos: Boolean = true): Option[MembershipProof] = {
     theory.logic.value.mode match {
       case OutputMode.Unconstrained =>
-        val search = SplitSearch(theory, goal.value, goal.name, sos, indexed = false)
+        val search = SplitSearch(theory, goal, sos, indexed = false)
         while (search.hasWork && search.terminals.isEmpty) search.advance()
         search.terminals.headOption.map(UnconstrainedProof(theory, goal, _))
       case OutputMode.Credulous(_) => Constrained(theory, goal, sos).credulous()
@@ -21,7 +21,7 @@ object Prover {
 }
 
 /** Given-clause search for a goal or conflict, optionally tracking norm supports. */
-private class SplitSearch(theory: Theory, query: Formula, querySource: String, sos: Boolean, indexed: Boolean) {
+private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolean, indexed: Boolean) {
   // Share atom identifiers across all premises and the query.
   private val converter = Clausification()
   private val logic = theory.logic.value
@@ -48,42 +48,19 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
 
   private def seed(): Unit = {
     for ((norm, j) <- theory.norms.zipWithIndex) seedNorm(norm, j + 1)
-    for (in <- theory.inputs; clause <- converter.toCNF(in.value, neg = false)) {
-      offer(Split(Side.In, Set.empty, clause), Rule.Input, source = Some(in.name))
-      Throughput(clause, logic).foreach { case (split, rule) =>
-        offer(split, rule, source = Some(in.name))
-      }
+    for (in <- theory.inputs; input <- Input(in, converter)) {
+      offer(input)
+      Throughput(input, logic).foreach(offer)
     }
-    for (clause <- converter.toCNF(query, neg = true)) {
-      offer(Split(Side.Out, Set.empty, clause), Rule.DeniedGoal, source = Some(querySource))
-    }
+    DeniedGoal(query, converter).foreach(offer)
   }
 
   private def seedNorm(norm: Annotated[Norm], i: NormIndex): Unit = {
-    val support = if (indexed) Set(i) else Set.empty[NormIndex]
-
-    def sources(f: Formula, side: Side): Vector[StepIndex] = {
-      val input = side == Side.In
-      val guard = Set(if (input) i else -i)
-      val rule = if (input) Rule.DeniedBody else Rule.Head
-      converter.toCNF(f, neg = input).toVector.flatMap { clause =>
-        offer(Split(side, guard, clause), rule, source = Some(norm.name), support = support)
-      }
-    }
-
-    val heads = sources(norm.value.head, Side.Out)
-    val bodies = sources(norm.value.body, Side.In)
-    for (h <- heads) {
-      Reuse(steps(h), logic).foreach { case (split, rule) =>
-        offer(split, rule, Vector(h), support = support)
-      }
-    }
+    val heads = Head(norm, i, converter, indexed).flatMap(offer)
+    val bodies = DeniedBody(norm, i, converter, indexed).flatMap(offer)
+    for (head <- heads) Reuse(head, logic).foreach(offer)
     if (Materialization.enabled(logic)) {
-      for (b <- bodies; h <- heads) {
-        Materialization(steps(b), steps(h), logic).foreach { case (split, rule) =>
-          offer(split, rule, Vector(b, h), support = support)
-        }
-      }
+      for (body <- bodies; head <- heads) Materialization(body, head, logic).foreach(offer)
     }
   }
 
@@ -123,12 +100,12 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
 
   private def marked(s: Split, rule: Rule): Boolean = {
     if (!sos) false
-    else if (rule == Rule.SelectorResolution) true
+    else if (rule == SelectorResolution) true
     else if (s.active) s.guard.forall(_ > 0)
-    else rule == Rule.DeniedGoal || rule.isResolution || s.clause.forall(_ > 0)
+    else rule == DeniedGoal || rule.isResolution || s.clause.forall(_ > 0)
   }
 
-  private def insert(step: Step): Option[StepIndex] = {
+  private def insert(step: Step): Option[Premise] = {
     val s = step.split
     val supports = known.getOrElseUpdate((s, step.marked), mutable.ArrayBuffer.empty)
     if (supports.exists(_.subsetOf(step.support))) return None
@@ -138,13 +115,14 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
       if (s.active) registerOutput(i) else pendingOutput += 1
     }
     if (!s.empty) pending.enqueue(i, s.weight)
-    Some(i)
+    Some((i, step))
   }
 
-  private def offer(s: Split, rule: Rule, parents: Vector[StepIndex] = Vector.empty,
-                    source: Option[String] = None, support: Set[NormIndex] = Set.empty): Option[StepIndex] = {
+  /** Return the recorded premise if the candidate is admitted for further inferences. */
+  private def offer(candidate: Step): Option[Premise] = {
+    val s = candidate.split
     if (s.tautological) return None
-    val step = Step(s, rule, parents, source, marked(s, rule), support)
+    val step = if (marked(s, candidate.rule)) candidate.copy(marked = true) else candidate
     if (s.side == Side.In && s.empty) {
       registerInput(step)
       None
@@ -158,15 +136,14 @@ private class SplitSearch(theory: Theory, query: Formula, querySource: String, s
   def advance(): Unit = {
     val i = pending.dequeue()
     val selected = steps(i)
+    val left: Premise = (i, selected)
     if (!selected.split.active && selected.split.side == Side.Out) pendingOutput -= 1
     val domain = Option.unless(selected.split.active)(selected.split.side)
     val pivots = selected.split.pivots
     for (pivot <- pivots.toVector.sorted; bucket <- partners.get((domain, -pivot)); j <- bucket) {
       val other = steps(j)
       if (!sos || selected.marked || other.marked) {
-        Resolution(selected.split, other.split, pivot, logic.operator).foreach { case (split, rule) =>
-          offer(split, rule, Vector(i, j), support = selected.support ++ other.support)
-        }
+        Resolution(left, (j, other), pivot, logic.operator).foreach(offer)
       }
     }
     for (pivot <- pivots) {
