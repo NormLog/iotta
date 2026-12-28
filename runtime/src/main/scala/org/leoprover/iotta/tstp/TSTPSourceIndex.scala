@@ -1,7 +1,7 @@
 package org.leoprover.iotta.tstp
 
 import leo.datastructures.TPTP
-import org.leoprover.iotta.prover.{DeniedBody, DeniedGoal, Head, Input, Rule, Throughput}
+import org.leoprover.iotta.prover.{DeniedBody, DeniedGoal, Head, Input, SplitRule, Throughput}
 import org.leoprover.iotta.{Annotated, Formula, Problem}
 
 /** Assigns proof-local identifiers to declarations and records their NXF provenance. */
@@ -26,7 +26,7 @@ private[tstp] final class TSTPSourceIndex(problem: Problem, goal: Annotated[Form
   def norm(name: String): String = ids(("axiom", name))
 
   /** Look up the declaration supplying an initial split clause. */
-  def source(rule: Rule, name: String): String = rule match {
+  def source(rule: SplitRule, name: String): String = rule match {
     case Input | Throughput => input(name)
     case DeniedGoal => conjecture
     case Head | DeniedBody => norm(name)

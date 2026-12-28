@@ -14,16 +14,20 @@ private class BooleanSearch(sos: Boolean) {
   // Processed clauses indexed by their signed literals.
   private val partners = mutable.Map.empty[RetentionLiteral, mutable.ArrayBuffer[BooleanStepIndex]]
 
-  /** The Boolean derivation and the index of its first empty clause. */
-  var refutation = Option.empty[(Vector[BooleanStep], BooleanStepIndex)]
+  // Snapshot at the first derivation of the empty clause.
+  private var result = Option.empty[(Vector[BooleanStep], BooleanStepIndex)]
+
+  /** The Boolean derivation and the index of its first empty clause, once found. */
+  def refutation: Option[(Vector[BooleanStep], BooleanStepIndex)] = result
 
   /** Add a new non-tautological clause or record a completed refutation. */
-  def offer(clause: Set[RetentionLiteral], inference: BooleanInference): Unit = {
-    val marked = sos && (inference.rule.isResolution || clause.forall(_ > 0))
-    if (refutation.isEmpty && !clause.exists(i => clause(-i)) && known.add((clause, marked))) {
+  def offer(inference: BooleanInference): Unit = {
+    val clause = inference.conclusion
+    val sosMarked = sos && (inference.rule.isResolution || clause.forall(_ > 0))
+    if (refutation.isEmpty && !clause.exists(i => clause(-i)) && known.add((clause, sosMarked))) {
       val i = steps.size
-      steps :+= BooleanStep(clause, inference, marked)
-      if (clause.isEmpty) refutation = Some((steps, i))
+      steps :+= BooleanStep(inference, sosMarked)
+      if (clause.isEmpty) result = Some((steps, i))
       else pending.enqueue(i, clause.size)
     }
   }
@@ -35,12 +39,11 @@ private class BooleanSearch(sos: Boolean) {
   def advance(): Unit = {
     val i = pending.dequeue()
     val step = steps(i)
+    val left: BooleanPremise = (i, step)
     for (lit <- step.clause; bucket <- partners.get(-lit); j <- bucket) {
       val other = steps(j)
-      if (!sos || step.marked || other.marked) {
-        BooleanResolution(step.clause, other.clause, lit).foreach { clause =>
-          offer(clause, BooleanResolution(i, j, lit))
-        }
+      if (!sos || step.sosMarked || other.sosMarked) {
+        BooleanResolution(left, (j, other), lit).foreach(offer)
       }
     }
     for (lit <- step.clause) partners.getOrElseUpdate(lit, mutable.ArrayBuffer.empty) += i
@@ -57,9 +60,9 @@ private class ConstrainedSearch(theory: Theory, goal: Annotated[Formula], sos: B
   /** Find a goal derivation with a feasible support. */
   def credulous(): Option[CredulousProof] = {
     val terminals = mutable.Map.empty[Set[NormIndex], Refutation]
-    while (query.terminals.nonEmpty || query.hasWork || feasibility.hasWork) {
-      if (query.terminals.nonEmpty) {
-        val terminal = query.terminals.dequeue()
+    while (query.hasTerminal || query.hasWork || feasibility.hasWork) {
+      if (query.hasTerminal) {
+        val terminal = query.takeTerminal()
         terminals(terminal.support) = terminal
         feasibility.schedule(terminal.support)
       } else if (query.hasWork) query.advance()
@@ -83,20 +86,18 @@ private class ConstrainedSearch(theory: Theory, goal: Annotated[Formula], sos: B
     // The empty retained set has no Extend instance.
     val candidates = (all.size to 1 by -1).iterator.flatMap(size => all.subsets(size))
 
-    def work(search: SplitSearch): Boolean = search.hasWork || search.terminals.nonEmpty
+    def work(search: SplitSearch): Boolean = search.hasWork || search.hasTerminal
 
     def advance(search: SplitSearch, source: Refutation => BooleanInference): Unit = {
-      if (search.terminals.nonEmpty) {
-        val terminal = search.terminals.dequeue()
-        bool.offer(terminal.support.map(-_), source(terminal))
-      } else if (search.hasWork) search.advance()
+      if (search.hasTerminal) bool.offer(source(search.takeTerminal()))
+      else if (search.hasWork) search.advance()
     }
 
     def extend(): Unit = {
       if (candidates.hasNext) feasibility.schedule(candidates.next())
       if (feasibility.hasWork) {
         for (cert <- feasibility.advance(); i <- cert.retained) {
-          bool.offer((all -- cert.retained) + i, Extend(cert, i))
+          bool.offer(Extend(cert, i, all))
         }
       }
     }

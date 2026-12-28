@@ -154,7 +154,7 @@ class RegressionSpec extends AnyFunSuite {
     val proof = Prover.prove(p.theory, p.goals.head).get.asInstanceOf[SkepticalProof]
     val reachable = proof.reachableSteps
     val resolutions = reachable.map(proof.steps).collect {
-      case BooleanStep(_, BooleanResolution(left, right, _), _) => (left, right)
+      case BooleanStep(BooleanResolution(left, right, _, _), _) => (left, right)
     }
     val parents = resolutions.flatMap((left, right) => Vector(left, right))
     assert(parents.distinct.size < parents.size)
@@ -265,12 +265,12 @@ class RegressionSpec extends AnyFunSuite {
   }
 
   test("propositional resolution requires complementary literals on the same side") {
-    val body = Step(Split(Side.In, Set(1), Set(4, 5)), DeniedBody, Vector.empty, Some("n"), marked = true)
-    val input = Step(Split(Side.In, Set.empty, Set(-4, 6)), Input, Vector.empty, Some("i"), marked = false)
+    val body = Step(Split(Side.In, Set(1), Set(4, 5)), DeniedBody, Vector.empty, Some("n"), sosMarked = true)
+    val input = Step(Split(Side.In, Set.empty, Set(-4, 6)), Input, Vector.empty, Some("i"), sosMarked = false)
     val head = body.copy(split = Split(Side.Out, Set(-1), Set(4, 5)), rule = Head)
     val goal = input.copy(split = input.split.copy(side = Side.Out), rule = DeniedGoal)
-    val in = Step(Split(Side.In, Set(1), Set(5, 6)), InResolution, Vector(2, 8), None, marked = false)
-    val out = Step(Split(Side.Out, Set(-1), Set(5, 6)), OutResolution, Vector(3, 9), None, marked = false)
+    val in = Step(Split(Side.In, Set(1), Set(5, 6)), InResolution, Vector(2, 8), None, sosMarked = false)
+    val out = Step(Split(Side.Out, Set(-1), Set(5, 6)), OutResolution, Vector(3, 9), None, sosMarked = false)
     for (op <- OutOperator.values) {
       assert(Resolution((2, body), (8, input), 4, op).contains(in))
       assert(Resolution((2, body), (8, input), 5, op).isEmpty)
@@ -292,8 +292,8 @@ class RegressionSpec extends AnyFunSuite {
   }
 
   test("reuse copies only initial heads and preserves the selector") {
-    val head = Step(Split(Side.Out, Set(-1), Set(3)), Head, Vector.empty, Some("n"), marked = true, support = Set(1))
-    val expected = Step(Split(Side.In, Set(-1), Set(3)), Reuse, Vector(7), None, marked = false, support = Set(1))
+    val head = Step(Split(Side.Out, Set(-1), Set(3)), Head, Vector.empty, Some("n"), sosMarked = true, support = Set(1))
+    val expected = Step(Split(Side.In, Set(-1), Set(3)), Reuse, Vector(7), None, sosMarked = false, support = Set(1))
     for (op <- OutOperator.values) {
       val result = Reuse((7, head), Logic(op, throughput = false))
       if (op == OutOperator.Out3 || op == OutOperator.Out4) assert(result.contains(expected))
@@ -307,8 +307,8 @@ class RegressionSpec extends AnyFunSuite {
 
   test("throughput reads input clauses directly, including the empty clause") {
     for (op <- OutOperator.values; clause <- Seq(Set.empty[Literal], Set(1, -2))) {
-      val input = Step(Split(Side.In, Set.empty, clause), Input, Vector.empty, Some("i"), marked = true)
-      val expected = Step(Split(Side.Out, Set.empty, clause), Throughput, Vector.empty, Some("i"), marked = false)
+      val input = Step(Split(Side.In, Set.empty, clause), Input, Vector.empty, Some("i"), sosMarked = true)
+      val expected = Step(Split(Side.Out, Set.empty, clause), Throughput, Vector.empty, Some("i"), sosMarked = false)
       val logic = Logic(op, throughput = true)
       assert(Throughput(input, logic.copy(throughput = false)).isEmpty)
       assert(Throughput(input, logic).contains(expected))
@@ -322,9 +322,9 @@ class RegressionSpec extends AnyFunSuite {
   }
 
   test("materialization requires initial sources of the same norm, Case and throughput") {
-    val body = Step(Split(Side.In, Set(1), Set(-2)), DeniedBody, Vector.empty, Some("n"), marked = false)
-    val head = Step(Split(Side.Out, Set(-1), Set(3)), Head, Vector.empty, Some("n"), marked = false)
-    val expected = Step(Split(Side.Out, Set.empty, Set(-2, 3)), Materialization, Vector(7, 2), None, marked = false)
+    val body = Step(Split(Side.In, Set(1), Set(-2)), DeniedBody, Vector.empty, Some("n"), sosMarked = false)
+    val head = Step(Split(Side.Out, Set(-1), Set(3)), Head, Vector.empty, Some("n"), sosMarked = false)
+    val expected = Step(Split(Side.Out, Set.empty, Set(-2, 3)), Materialization, Vector(7, 2), None, sosMarked = false)
     for (op <- OutOperator.values; through <- Seq(false, true)) {
       val result = Materialization((7, body), (2, head), Logic(op, through))
       if (through && (op == OutOperator.Out2 || op == OutOperator.Out4)) assert(result.contains(expected))
@@ -349,10 +349,10 @@ class RegressionSpec extends AnyFunSuite {
   }
 
   test("only out2 and out4 admit multiple positive selectors by case resolution") {
-    val left = Step(Split(Side.In, Set(1), Set(3)), DeniedBody, Vector.empty, Some("n"), marked = true, support = Set(1))
-    val right = Step(Split(Side.In, Set(2), Set(-3)), DeniedBody, Vector.empty, Some("m"), marked = false, support = Set(2))
+    val left = Step(Split(Side.In, Set(1), Set(3)), DeniedBody, Vector.empty, Some("n"), sosMarked = true, support = Set(1))
+    val right = Step(Split(Side.In, Set(2), Set(-3)), DeniedBody, Vector.empty, Some("m"), sosMarked = false, support = Set(2))
     val expected = Step(Split(Side.In, Set(1, 2), Set.empty), CaseResolution, Vector(5, 3), None,
-      marked = false, support = Set(1, 2))
+      sosMarked = false, support = Set(1, 2))
     for (op <- OutOperator.values) {
       val result = Resolution((5, left), (3, right), 3, op)
       if (op == OutOperator.Out2 || op == OutOperator.Out4) {
@@ -363,11 +363,11 @@ class RegressionSpec extends AnyFunSuite {
 
   test("selector resolution joins active clauses across sides and rejects mixed domains") {
     val left = Step(Split(Side.Out, Set(-1, -2), Set.empty), OutResolution, Vector(0, 1), None,
-      marked = true, support = Set(1, 2))
+      sosMarked = true, support = Set(1, 2))
     val right = Step(Split(Side.In, Set(1), Set.empty), DeniedBody, Vector.empty, Some("n"),
-      marked = false, support = Set(1))
+      sosMarked = false, support = Set(1))
     val expected = Step(Split(Side.In, Set(-2), Set.empty), SelectorResolution, Vector(6, 4), None,
-      marked = false, support = Set(1, 2))
+      sosMarked = false, support = Set(1, 2))
     assert(Resolution((6, left), (4, right), -1, OutOperator.Out1).contains(expected))
     assert(Resolution((4, right), (6, left), 1, OutOperator.Out1).contains(expected.copy(parents = Vector(4, 6))))
     val inactive = right.copy(split = right.split.copy(clause = Set(1)))

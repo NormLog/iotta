@@ -18,13 +18,13 @@ class InitialRuleSpec extends AnyFunSuite {
     val inputs = Input(Annotated("i", And(r, Not(q))), cnf)
     val goals = DeniedGoal(Annotated("g", Or(q, r)), cnf)
 
-    def check(steps: Vector[Step], rule: Rule, name: String, side: Side, guard: Set[SelectorLiteral],
+    def check(steps: Vector[Step], rule: SplitRule, name: String, side: Side, guard: Set[SelectorLiteral],
               units: Set[Literal], support: Set[NormIndex]): Unit = {
       assert(steps.size == units.size)
       assert(steps.map(_.split).toSet == units.map(l => Split(side, guard, Set(l))))
       for (step <- steps) {
         assert(step.rule == rule && step.source.contains(name) && step.support == support)
-        assert(step.parents.isEmpty && step.admissionWitness.isEmpty && !step.marked)
+        assert(step.parents.isEmpty && step.admissionWitness.isEmpty && !step.sosMarked)
       }
     }
 

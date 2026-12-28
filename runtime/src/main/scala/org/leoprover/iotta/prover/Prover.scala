@@ -12,8 +12,8 @@ object Prover {
     theory.logic.value.mode match {
       case OutputMode.Unconstrained =>
         val search = SplitSearch(theory, goal, sos, indexed = false)
-        while (search.hasWork && search.terminals.isEmpty) search.advance()
-        search.terminals.headOption.map(UnconstrainedProof(theory, goal, _))
+        while (search.hasWork && !search.hasTerminal) search.advance()
+        Option.when(search.hasTerminal)(UnconstrainedProof(theory, goal, search.takeTerminal()))
       case OutputMode.Credulous(_) => ConstrainedSearch(theory, goal, sos).credulous()
       case OutputMode.Skeptical(constraints) => ConstrainedSearch(theory, goal, sos).skeptical(constraints)
     }
@@ -52,10 +52,16 @@ private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolea
   // Without a witness, only unprocessed output clauses can still enable closure.
   private var pendingOutput = 0
 
-  /** Terminal derivations waiting for the caller to consume them. */
-  val terminals = mutable.Queue.empty[Refutation]
+  // Completed derivations in order of admission.
+  private val terminals = mutable.Queue.empty[Refutation]
 
   seed()
+
+  /** Whether a completed derivation awaits collection. */
+  def hasTerminal: Boolean = terminals.nonEmpty
+
+  /** Remove and return the oldest completed derivation when `hasTerminal` holds. */
+  def takeTerminal(): Refutation = terminals.dequeue()
 
   private def seed(): Unit = {
     for ((norm, j) <- theory.norms.zipWithIndex) seedNorm(norm, j + 1)
@@ -109,7 +115,7 @@ private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolea
     if (step.split.empty && closed.add(step.support)) terminal(i, i)
   }
 
-  private def marked(s: Split, rule: Rule): Boolean = {
+  private def sosMarked(s: Split, rule: SplitRule): Boolean = {
     if (!sos) false
     else if (rule == SelectorResolution) true
     else if (s.active) s.guard.forall(_ > 0)
@@ -118,7 +124,7 @@ private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolea
 
   private def insert(step: Step): Option[Premise] = {
     val s = step.split
-    val supports = known.getOrElseUpdate((s, step.marked), mutable.ArrayBuffer.empty)
+    val supports = known.getOrElseUpdate((s, step.sosMarked), mutable.ArrayBuffer.empty)
     if (!SplitSearch.addMinimalSupport(supports, step.support)) return None
     val i = record(step)
     if (s.side == Side.Out) {
@@ -132,7 +138,7 @@ private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolea
   private def offer(candidate: Step): Option[Premise] = {
     val s = candidate.split
     if (s.tautological) return None
-    val step = if (marked(s, candidate.rule)) candidate.copy(marked = true) else candidate
+    val step = if (sosMarked(s, candidate.rule)) candidate.copy(sosMarked = true) else candidate
     if (s.side == Side.In && s.empty) {
       registerInput(step)
       None
@@ -152,7 +158,7 @@ private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolea
     val pivots = selected.split.pivots
     for (pivot <- pivots.toVector.sorted; bucket <- partners.get((domain, -pivot)); j <- bucket) {
       val other = steps(j)
-      if (!sos || selected.marked || other.marked) {
+      if (!sos || selected.sosMarked || other.sosMarked) {
         Resolution(left, (j, other), pivot, logic.operator).foreach(offer)
       }
     }

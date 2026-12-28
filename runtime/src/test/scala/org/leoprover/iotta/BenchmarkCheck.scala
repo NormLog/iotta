@@ -49,7 +49,7 @@ object BenchmarkCheck {
         val support = sources ++ step.parents.flatMap(j => r.steps(j).support)
         require(step.support == support ++ step.admissionWitness.toSet.flatMap(j => r.steps(j).support))
         // The search marks the candidate and attaches any admission witness after the inference.
-        val candidate = step.copy(marked = false, support = support, admissionWitness = None)
+        val candidate = step.copy(sosMarked = false, support = support, admissionWitness = None)
         val logic = theory.logic.value
         step.rule match {
           case Reuse =>
@@ -92,10 +92,11 @@ object BenchmarkCheck {
       require(theory.logic.value.mode.isInstanceOf[OutputMode.Skeptical])
       for (step <- s.steps) {
         step.inference match {
-          case Extend(c, i) =>
+          case Extend(c, i, universe) =>
+            require(universe == (1 to theory.norms.size).toSet)
             require(c.retained(i) && c.verifies(theory))
             require(step.clause == ((1 to theory.norms.size).toSet -- c.retained) + i)
-          case BooleanResolution(l, r, k) =>
+          case BooleanResolution(l, r, k, _) =>
             val a = s.steps(l).clause
             val b = s.steps(r).clause
             require(a(k) && b(-k) && step.clause == ((a - k) ++ (b - (-k))))

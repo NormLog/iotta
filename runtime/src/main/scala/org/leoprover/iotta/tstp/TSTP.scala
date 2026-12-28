@@ -168,8 +168,8 @@ object TSTP {
       def premises(inference: BooleanInference): Vector[String] = inference match {
         case Conflict(r) => Vector(terminal(r, "conflict"), "denial")
         case Deny(r) => Vector(terminal(r, "goal"), "denial")
-        case Extend(c, _) => Vector(certificate(c), "denial")
-        case BooleanResolution(l, r, _) => Vector(ids(l), ids(r))
+        case Extend(c, _, _) => Vector(certificate(c), "denial")
+        case BooleanResolution(l, r, _, _) => Vector(ids(l), ids(r))
       }
 
       def clause(literals: Set[RetentionLiteral]): String = {

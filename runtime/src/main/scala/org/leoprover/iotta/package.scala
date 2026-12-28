@@ -5,7 +5,9 @@ import leo.datastructures.{Pretty, TPTP}
 /** One-based index of an atom in a clausification. */
 type AtomId = Int
 
-/** A signed atom index. A negative value denotes negation. */
+/** A nonzero signed atom index. Its absolute value is a one-based atom identifier.
+  * A negative value denotes negation. Both signs must be representable as Int.
+  */
 type Literal = Int
 
 /** One-based position of a norm in the theory's declaration order. */
