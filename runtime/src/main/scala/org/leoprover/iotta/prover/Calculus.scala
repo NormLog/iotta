@@ -2,6 +2,7 @@ package org.leoprover.iotta.prover
 
 import leo.datastructures.Pretty
 import org.leoprover.iotta.{Literal, Logic, NormIndex, OutOperator}
+import scala.collection.mutable
 
 /** Number of selector atoms, one for each norm in the theory. */
 type SelectorCount = Int
@@ -135,7 +136,8 @@ object Resolution {
   }
 }
 
-/** A derived split with its premises or source, SoS mark and contributing norms.
+/** A split clause with its premises or source and its SoS mark.
+  * The norm index `support` is empty throughout unconstrained search.
   * An empty input split also records the output witness required for admission.
   */
 case class Step(split: Split, rule: Rule, parents: Vector[StepIndex], source: Option[String], marked: Boolean,
@@ -169,18 +171,45 @@ enum BooleanRule {
 /** A clause over retention literals, its justification and its SoS mark. */
 case class BooleanStep(clause: Set[RetentionLiteral], rule: BooleanRule, marked: Boolean)
 
+/** A split derivation of a goal or conflict, with the output witness and symbol tables for replay. */
+case class Refutation(steps: Vector[Step], root: StepIndex, witness: StepIndex, selectors: SelectorCount,
+                      atoms: Vector[String]) {
+  /** Norm index carried by the root in indexed search. Always empty in unconstrained search. */
+  def support: Set[NormIndex] = steps(root).support
+
+  /** One-based indices of the norm sources used to derive the root, including its admission witness.
+    * Applies to both indexed and unconstrained derivations.
+    */
+  def usedNorms: Set[NormIndex] = {
+    // The singleton guard contains -i for a head and +i for a denied body.
+    reachableSteps.iterator.map(steps).collect {
+      case step if step.rule == Rule.Head || step.rule == Rule.DeniedBody => step.split.guard.head.abs
+    }.toSet
+  }
+
+  /** Indices of the root and all its premises in derivation order. */
+  private[iotta] def reachableSteps: Vector[StepIndex] = {
+    val needed = mutable.Set.empty[StepIndex]
+    val todo = mutable.Stack(root)
+    while (todo.nonEmpty) {
+      val i = todo.pop()
+      if (needed.add(i)) {
+        steps(i).parents.foreach(todo.push)
+        steps(i).admissionWitness.foreach(todo.push)
+      }
+    }
+    needed.toVector.sorted
+  }
+}
+
 /** Evidence of membership under the chosen output mode. */
 sealed trait MembershipProof
 
-/** A split derivation ending at root, with the output witness and symbol tables for replay. */
-case class Refutation(steps: Vector[Step], root: StepIndex, witness: StepIndex, selectors: SelectorCount,
-                      atoms: Vector[String]) extends MembershipProof {
-  /** Norms used by the terminal derivation, including its admission witness. */
-  def support: Set[NormIndex] = steps(root).support
-}
+/** A goal derivation establishing unconstrained membership. */
+case class UnconstrainedProof(derivation: Refutation) extends MembershipProof
 
 /** A goal derivation whose supporting norms have a feasibility certificate. */
-case class CredulousProof(terminal: Refutation, certificate: Feasibility) extends MembershipProof
+case class CredulousProof(derivation: Refutation, certificate: Feasibility) extends MembershipProof
 
 /** A Boolean refutation excluding every repair that could falsify the goal. */
 case class SkepticalProof(steps: Vector[BooleanStep], root: BooleanStepIndex) extends MembershipProof

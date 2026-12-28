@@ -17,6 +17,7 @@ object BenchmarkCheck {
     require(root.empty)
     val todo = mutable.Stack(r.root)
     val visited = mutable.Set.empty[StepIndex]
+    val used = Set.newBuilder[NormIndex]
     while (todo.nonEmpty) {
       val i = todo.pop()
       if (visited.add(i)) {
@@ -30,7 +31,10 @@ object BenchmarkCheck {
         val parents = step.parents ++ step.admissionWitness
         require(parents.forall(_ < i))
         val sources = step.rule match {
-          case Rule.Head | Rule.DeniedBody if indexed => Set(norms(step.source.get))
+          case Rule.Head | Rule.DeniedBody =>
+            val norm = norms(step.source.get)
+            used += norm
+            if (indexed) Set(norm) else Set.empty[NormIndex]
           case _ => Set.empty[NormIndex]
         }
         require(step.support == sources ++ parents.flatMap(j => r.steps(j).support))
@@ -59,14 +63,21 @@ object BenchmarkCheck {
         parents.foreach(todo.push)
       }
     }
+    val expected = used.result()
+    require(r.usedNorms == expected)
+    require(r.support == (if (indexed) expected else Set.empty[NormIndex]))
   }
 
   private def checkProof(theory: Theory, proof: MembershipProof): Unit = proof match {
-    case r: Refutation => checkSplit(theory, r, indexed = false)
-    case c: CredulousProof =>
-      checkSplit(theory, c.terminal, indexed = true)
-      require(c.terminal.support == c.certificate.retained && c.certificate.verifies(theory))
+    case UnconstrainedProof(r) =>
+      require(theory.logic.value.mode == OutputMode.Unconstrained)
+      checkSplit(theory, r, indexed = false)
+    case CredulousProof(r, certificate) =>
+      require(theory.logic.value.mode.isInstanceOf[OutputMode.Credulous])
+      checkSplit(theory, r, indexed = true)
+      require(r.support == certificate.retained && certificate.verifies(theory))
     case s: SkepticalProof =>
+      require(theory.logic.value.mode.isInstanceOf[OutputMode.Skeptical])
       for (step <- s.steps) {
         step.rule match {
           case BooleanRule.Extend(c, i) =>

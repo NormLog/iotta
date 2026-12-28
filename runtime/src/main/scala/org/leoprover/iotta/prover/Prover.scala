@@ -13,7 +13,7 @@ object Prover {
       case OutputMode.Unconstrained =>
         val search = SplitSearch(theory, goal.value, goal.name, sos, indexed = false)
         while (search.hasWork && search.terminals.isEmpty) search.advance()
-        search.terminals.headOption
+        search.terminals.headOption.map(UnconstrainedProof.apply)
       case OutputMode.Credulous(_) => Constrained(theory, goal, sos).credulous()
       case OutputMode.Skeptical(constraints) => Constrained(theory, goal, sos).skeptical(constraints)
     }

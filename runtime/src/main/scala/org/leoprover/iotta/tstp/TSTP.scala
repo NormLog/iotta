@@ -12,7 +12,7 @@ object TSTP {
     val sources = TSTPSourceIndex(problem, goal, file)
     val prefix = freshPrefix(problem, goal)
     val body = proof match {
-      case r: Refutation => unconstrained(problem.theory, goal, r, sources, prefix)
+      case UnconstrainedProof(r) => unconstrained(problem.theory, goal, r, sources, prefix)
       case c: CredulousProof => IndexedRenderer(problem.theory, sources, prefix).render(c)
       case s: SkepticalProof => IndexedRenderer(problem.theory, sources, prefix).render(s)
     }
@@ -29,23 +29,10 @@ object TSTP {
   /** Escape a TPTP single-quoted atom. */
   private[tstp] def quote(s: String): String = "'" + s.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
-  private def splitSteps(proof: Refutation): Vector[StepIndex] = {
-    val needed = mutable.Set.empty[StepIndex]
-    val todo = mutable.Stack(proof.root)
-    while (todo.nonEmpty) {
-      val i = todo.pop()
-      if (needed.add(i)) {
-        proof.steps(i).parents.foreach(todo.push)
-        proof.steps(i).admissionWitness.foreach(todo.push)
-      }
-    }
-    needed.toVector.sorted
-  }
-
   private def unconstrained(theory: Theory, goal: Annotated[Formula], proof: Refutation,
                             sources: TSTPSourceIndex, prefix: String): String = {
     val out = Vector.newBuilder[String]
-    val needed = splitSteps(proof)
+    val needed = proof.reachableSteps
     val gateNeeded = proof.steps(proof.root).split.side == Side.In
     val gate = prefix + "all_selected"
 
@@ -163,7 +150,7 @@ object TSTP {
         case None => step.parents.map(ids)
       }
 
-      for (i <- splitSteps(r)) {
+      for (i <- r.reachableSteps) {
         val step = r.steps(i)
         val parents = premises(step) ++ step.admissionWitness.map(ids)
         ids(i) = emit(judgement(step), step.rule.pretty, parents)
@@ -216,8 +203,8 @@ object TSTP {
       lines ++= sources.declarations
       lines += s"fof(denial,negated_conjecture,~ ${prefix}member,inference(iotta_deny_membership,[],[${context.mkString(",")}]))."
       proof match {
-        case c: CredulousProof =>
-          val parents = Vector(terminal(c.terminal, "goal"), certificate(c.certificate))
+        case CredulousProof(derivation, cert) =>
+          val parents = Vector(terminal(derivation, "goal"), certificate(cert))
           val member = emit(prefix + "member", "iotta_cred", parents)
           emit("$false", "resolution", Vector(member, "denial"))
         case s: SkepticalProof => skeptical(s)

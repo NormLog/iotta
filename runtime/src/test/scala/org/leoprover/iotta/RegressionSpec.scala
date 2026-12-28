@@ -34,6 +34,25 @@ class RegressionSpec extends AnyFunSuite {
     check(problem(3, body, throughput = true), true)
   }
 
+  test("a split refutation alone cannot be rendered as a membership proof") {
+    assertTypeError("""
+      def render(p: Problem, r: Refutation): String = TSTP(p, p.goals.head, r, "example.p")
+    """)
+  }
+
+  test("unconstrained proofs report the norms used in the derivation despite empty support") {
+    val p = problem(1, """tff(unused,axiom,{$$norm} @ ($true,q)).
+                         |tff(n,axiom,{$$norm} @ ($true,p)). tff(g,conjecture,p).""".stripMargin)
+    for (sos <- Seq(true, false)) {
+      val proof = Prover.prove(p.theory, p.goals.head, sos).get.asInstanceOf[UnconstrainedProof]
+      assert(proof.derivation.support.isEmpty)
+      assert(proof.derivation.usedNorms == Set(2))
+      val tautology = Annotated("t", Formula.Const(true))
+      val direct = Prover.prove(p.theory, tautology, sos).get.asInstanceOf[UnconstrainedProof]
+      assert(direct.derivation.usedNorms.isEmpty)
+    }
+  }
+
   test("inconsistent input still requires an output witness") {
     val body = "tff(h,hypothesis,$false). tff(g,conjecture,p)."
     check(problem(1, body), false)
@@ -78,7 +97,9 @@ class RegressionSpec extends AnyFunSuite {
                          |tff(i,hypothesis,a | b). tff(g,conjecture,x).""".stripMargin)
     for (sos <- Seq(true, false)) {
       val proof = Prover.prove(p.theory, p.goals.head, sos).get
-      assert(proof.asInstanceOf[Refutation].steps.exists(_.rule == Rule.CaseResolution))
+      val r = proof.asInstanceOf[UnconstrainedProof].derivation
+      assert(r.steps.exists(_.rule == Rule.CaseResolution))
+      assert(r.usedNorms == Set(1, 2))
       assert(TSTP(p, p.goals.head, proof, "case.p").contains("inference(iotta_case_resolution,"))
     }
   }
@@ -89,7 +110,8 @@ class RegressionSpec extends AnyFunSuite {
     val p = constrained(body, "~p", "credulous")
     for (sos <- Seq(true, false)) {
       val proof = Prover.prove(p.theory, p.goals.head, sos).get.asInstanceOf[CredulousProof]
-      assert(proof.terminal.support == Set(2))
+      assert(proof.derivation.support == Set(2))
+      assert(proof.derivation.usedNorms == Set(2))
       assert(proof.certificate.retained == Set(2) && proof.certificate.verifies(p.theory))
     }
   }
@@ -97,11 +119,16 @@ class RegressionSpec extends AnyFunSuite {
   test("an empty input source inherits the required output witness support") {
     val body = """tff(h,hypothesis,$false). tff(n,axiom,{$$norm} @ (a,p)). tff(g,conjecture,p)."""
     val p = constrained(body, "~p", "credulous")
+    val plain = problem(1, body)
     for (sos <- Seq(true, false)) {
+      val u = Prover.prove(plain.theory, plain.goals.head, sos).get.asInstanceOf[UnconstrainedProof].derivation
+      assert(u.steps(u.root).parents.isEmpty && u.steps(u.root).admissionWitness.contains(u.witness))
+      assert(u.support.isEmpty && u.usedNorms == Set(1))
       assert(Prover.prove(p.theory, p.goals.head, sos).isEmpty)
       val ok = constrained(body, "", "credulous")
-      val r = Prover.prove(ok.theory, ok.goals.head, sos).get.asInstanceOf[CredulousProof].terminal
+      val r = Prover.prove(ok.theory, ok.goals.head, sos).get.asInstanceOf[CredulousProof].derivation
       assert(r.support == Set(1) && r.steps(r.witness).support == Set(1))
+      assert(r.usedNorms == Set(1))
     }
   }
 
@@ -146,8 +173,8 @@ class RegressionSpec extends AnyFunSuite {
     for (op <- Seq(2, 4); sos <- Seq(true, false)) {
       val p = constrained(body, "", "credulous", op, through = true)
       val c = Prover.prove(p.theory, p.goals.head, sos).get.asInstanceOf[CredulousProof]
-      assert(c.terminal.support == Set(1))
-      val material = c.terminal.steps.find(_.rule == Rule.Materialize).get
+      assert(c.derivation.support == Set(1) && c.derivation.usedNorms == Set(1))
+      val material = c.derivation.steps.find(_.rule == Rule.Materialize).get
       assert(material.support == Set(1) && material.parents.size == 2)
       val conflict = constrained(body, "a,~x", "credulous", op, through = true)
       assert(Prover.prove(conflict.theory, conflict.goals.head, sos).isEmpty)
