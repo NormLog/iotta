@@ -1,7 +1,7 @@
 ThisBuild / scalaVersion := "3.9.0"
 ThisBuild / scalacOptions += "-no-indent"
 ThisBuild / organization := "org.leoprover"
-ThisBuild / version := "0.1.0"
+ThisBuild / version := "1.0.0"
 
 lazy val tptpParser = "io.github.leoprover" %% "scala-tptp-parser" % "1.8.0"
 
