@@ -38,7 +38,7 @@ class SizeAgeQueueSpec extends AnyFunSuite {
     val goal = Annotated("goal", Formula.Atom("p"))
     val proof = Prover.prove(theory, goal).get.asInstanceOf[CredulousProof]
     val all = Set(1, 2)
-    val both = FeasibilityCertificate.find(theory, all).get
+    val both = FeasibilitySearch.find(theory, all).get
     for (sos <- Seq(true, false)) {
       val search = BooleanSearch(sos)
       search.offer(BooleanStep.extend(proof.certificate, 1, all))

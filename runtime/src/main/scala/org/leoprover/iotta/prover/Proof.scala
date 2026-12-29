@@ -12,15 +12,50 @@ type StepIndex = Int
 /** Zero-based position in a Boolean derivation. */
 type BooleanStepIndex = Int
 
+/** A split premise paired with its position in the derivation. */
+type Premise = (StepIndex, Step)
+
 /** A Boolean premise paired with its position in the derivation. */
 type BooleanPremise = (BooleanStepIndex, BooleanStep)
 
 /** A split clause with its rule, source declaration or earlier premises, and norm support.
-  * Unconstrained derivations leave the support empty. An empty input split also cites
-  * the earlier output witness required for admission.
+  * Unconstrained derivations leave the support empty. An empty input split clause may
+  * await admission. Once recorded in a derivation, it cites an earlier output witness.
   */
 case class Step(split: Split, rule: SplitRule, parents: Vector[StepIndex], source: Option[String],
                 support: Set[NormIndex] = Set.empty, admissionWitness: Option[StepIndex] = None)
+
+/** Record split conclusions with their sources, premises and norm supports. */
+object Step {
+  /** Cite the source declaration. Indexed norm clauses carry the singleton support of their norm. */
+  def initial(clause: InitialClause, source: String, support: Set[NormIndex] = Set.empty): Step = {
+    Step(clause.split, clause.rule, Vector.empty, Some(source), support)
+  }
+
+  /** Cite the input declaration directly, even if its empty input clause awaits admission. */
+  def throughput(split: Split, source: String): Step = {
+    Step(split, Throughput, Vector.empty, Some(source))
+  }
+
+  /** Preserve premise order and inherit the union of the premise supports. */
+  def derived(split: Split, rule: SplitRule, premises: Vector[Premise]): Step = {
+    val support = premises.foldLeft(Set.empty[NormIndex]) {
+      case (used, (_, step)) => used ++ step.support
+    }
+    Step(split, rule, premises.map(_._1), None, support)
+  }
+
+  /** Attach an output witness to an empty input split clause and include its norm support.
+    * @throws IllegalArgumentException unless the justification requires a witness and the witness
+    *                                  is an active output split clause.
+    */
+  def admit(justification: Step, witness: Premise): Step = {
+    val (i, output) = witness
+    require(justification.split.requiresWitness, "Admission requires an empty input split clause")
+    require(output.split.outputWitness, "The witness must be an active output split clause")
+    justification.copy(support = justification.support ++ output.support, admissionWitness = Some(i))
+  }
+}
 
 /** Evidence for one inference over retention literals. */
 sealed trait BooleanInference(val rule: BooleanRule)
@@ -28,10 +63,10 @@ sealed trait BooleanInference(val rule: BooleanRule)
 /** The premises recorded for each Boolean rule. */
 object BooleanInference {
   /** The indexed derivation of the conflict. */
-  final case class ByConflict(terminal: Refutation) extends BooleanInference(Conflict)
+  final case class ByConflict(refutation: Refutation) extends BooleanInference(Conflict)
 
   /** The indexed derivation of the goal. */
-  final case class ByDeny(terminal: Refutation) extends BooleanInference(Deny)
+  final case class ByDeny(refutation: Refutation) extends BooleanInference(Deny)
 
   /** The feasibility certificate and one norm retained by it. */
   final case class ByExtend(certificate: FeasibilityCertificate, index: NormIndex) extends BooleanInference(Extend)
@@ -52,13 +87,13 @@ object BooleanStep {
   import BooleanInference.*
 
   /** Cite a conflict derivation to exclude supersets of its support. */
-  def conflict(terminal: Refutation): BooleanStep = {
-    new BooleanStep(Conflict(terminal.support), ByConflict(terminal))
+  def conflict(refutation: Refutation): BooleanStep = {
+    new BooleanStep(Conflict(refutation.support), ByConflict(refutation))
   }
 
   /** Cite a goal derivation to exclude supersets of its support. */
-  def deny(terminal: Refutation): BooleanStep = {
-    new BooleanStep(Deny(terminal.support), ByDeny(terminal))
+  def deny(refutation: Refutation): BooleanStep = {
+    new BooleanStep(Deny(refutation.support), ByDeny(refutation))
   }
 
   /** Cite a certificate for a set containing the given norm in the theory's norm universe. */
@@ -87,10 +122,15 @@ private def reachableIndices[Index: Ordering](root: Index)(premises: Index => It
   needed.toVector.sorted
 }
 
-/** A split derivation of a goal or conflict, with the output witness and symbol tables for replay. */
-case class Refutation(steps: Vector[Step], root: StepIndex, witness: StepIndex, selectors: SelectorCount,
-                      atoms: Vector[String]) {
-  /** Norm index carried by the root in indexed search. Always empty in unconstrained search. */
+/** A split derivation of a goal or conflict, with symbol tables for replay.
+  * `steps` contains all steps recorded up to closure. Only the indices in `reachableSteps`
+  * contribute to the derivation of `root`.
+  */
+case class Refutation(steps: Vector[Step], root: StepIndex, selectors: SelectorCount, atoms: Vector[String]) {
+  /** An empty output root witnesses itself. An empty input root cites its admission witness. */
+  def witness: StepIndex = steps(root).admissionWitness.getOrElse(root)
+
+  /** Norm support carried by the root. Always empty in unconstrained derivations. */
   def support: Set[NormIndex] = steps(root).support
 
   /** One-based indices of the norm sources used to derive the root, including its admission witness.
@@ -126,7 +166,9 @@ case class UnconstrainedProof(theory: Theory, goal: Annotated[Formula], derivati
 case class CredulousProof(theory: Theory, goal: Annotated[Formula], derivation: Refutation,
                           certificate: FeasibilityCertificate) extends MembershipProof
 
-/** A Boolean refutation excluding every repair that could falsify the goal. */
+/** A Boolean refutation excluding every repair that could falsify the goal.
+  * `steps` contains all recorded Boolean steps. `reachableSteps` identifies those used to derive `root`.
+  */
 case class SkepticalProof(theory: Theory, goal: Annotated[Formula], steps: Vector[BooleanStep],
                           root: BooleanStepIndex) extends MembershipProof {
   /** Indices of the Boolean root and its ancestors, once each in derivation order.

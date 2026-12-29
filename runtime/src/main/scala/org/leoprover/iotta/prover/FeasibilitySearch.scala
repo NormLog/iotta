@@ -39,3 +39,21 @@ private[prover] final class FeasibilitySearch(theory: Theory) {
     }
   }
 }
+
+/** Search for a feasibility certificate for a single retained norm set. */
+object FeasibilitySearch {
+  /** Return a certificate for the retained norm indices if one exists.
+    * @throws IllegalArgumentException if a retained index is outside the range `1 to theory.norms.size`.
+    */
+  def find(theory: Theory, retained: Set[NormIndex]): Option[FeasibilityCertificate] = {
+    retained.foreach { i =>
+      require(i >= 1 && i <= theory.norms.size,
+        s"Invalid retained norm index $i (one-based indexing, norm count ${theory.norms.size})")
+    }
+    val search = FeasibilitySearch(theory)
+    search.schedule(retained)
+    var result = Option.empty[FeasibilityCertificate]
+    while (search.hasWork && result.isEmpty) result = search.advance()
+    result
+  }
+}

@@ -54,23 +54,23 @@ private class BooleanSearch(sos: Boolean) {
 
 /** Combines norm-indexed goal derivations with feasibility searches for one query. */
 private class ConstrainedSearch(theory: Theory, goal: Annotated[Formula], sos: Boolean) {
-  // Terminal supports determine which norm sets can establish the goal.
+  // Refutation supports determine which norm sets can establish the goal.
   private val query = SplitSearch(theory, goal, sos, indexed = true)
   // Rotate between the retained sets awaiting feasibility certificates.
   private val feasibility = FeasibilitySearch(theory)
 
   /** Find a goal derivation with a feasible support. */
   def credulous(): Option[CredulousProof] = {
-    val terminals = mutable.Map.empty[Set[NormIndex], Refutation]
-    while (query.hasTerminal || query.hasWork || feasibility.hasWork) {
-      if (query.hasTerminal) {
-        val terminal = query.takeTerminal()
-        terminals(terminal.support) = terminal
-        feasibility.schedule(terminal.support)
+    val refutations = mutable.Map.empty[Set[NormIndex], Refutation]
+    while (query.hasRefutation || query.hasWork || feasibility.hasWork) {
+      if (query.hasRefutation) {
+        val refutation = query.takeRefutation()
+        refutations(refutation.support) = refutation
+        feasibility.schedule(refutation.support)
       } else if (query.hasWork) query.advance()
       if (feasibility.hasWork) {
         feasibility.advance() match {
-          case Some(cert) => return Some(CredulousProof(theory, goal, terminals(cert.retained), cert))
+          case Some(cert) => return Some(CredulousProof(theory, goal, refutations(cert.retained), cert))
           case None => ()
         }
       }
@@ -88,10 +88,10 @@ private class ConstrainedSearch(theory: Theory, goal: Annotated[Formula], sos: B
     // The empty retained set has no Extend instance.
     val candidates = (all.size to 1 by -1).iterator.flatMap(size => all.subsets(size))
 
-    def work(search: SplitSearch): Boolean = search.hasWork || search.hasTerminal
+    def work(search: SplitSearch): Boolean = search.hasWork || search.hasRefutation
 
     def advance(search: SplitSearch, source: Refutation => BooleanStep): Unit = {
-      if (search.hasTerminal) bool.offer(source(search.takeTerminal()))
+      if (search.hasRefutation) bool.offer(source(search.takeRefutation()))
       else if (search.hasWork) search.advance()
     }
 

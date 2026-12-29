@@ -40,6 +40,12 @@ case class Split(side: Side, guard: Set[SelectorLiteral], clause: Set[Literal]) 
   /** Both the selector guard and the propositional clause are empty. */
   def empty: Boolean = active && guard.isEmpty
 
+  /** Every active output split clause witnesses an output derivation. */
+  def outputWitness: Boolean = side == Side.Out && active
+
+  /** An empty input split clause closes a derivation only with an output witness. */
+  def requiresWitness: Boolean = side == Side.In && empty
+
   /** Whether the guard or clause contains a complementary pair. */
   def tautological: Boolean = guard.exists(i => guard(-i)) || clause.exists(i => clause(-i))
 
@@ -147,8 +153,8 @@ object CaseResolution extends SplitRule("iotta_case_resolution", isResolution = 
 /** Resolution on guards of active split clauses. */
 object SelectorResolution extends SplitRule("iotta_selector_resolution", isResolution = true)
 
-/** Binary resolution. For split clauses, select the applicable rule from the two premises. */
-object Resolution extends SplitRule("resolution", isResolution = true) {
+/** Select and apply the applicable split resolution rule. */
+object Resolution {
   /** Return the resolvent and its rule for a nonzero signed pivot of the left premise.
     * Active premises resolve on selectors across sides. Other premises must share a side.
     */
@@ -198,7 +204,7 @@ object Extend extends BooleanRule("iotta_extend") {
 }
 
 /** Binary resolution on Boolean clauses over norm retention. */
-object BooleanResolution extends BooleanRule(Resolution.pretty, isResolution = true) {
+object BooleanResolution extends BooleanRule("resolution", isResolution = true) {
   /** Resolve on the nonzero signed pivot of the left clause if its complement occurs on the right. */
   def apply(left: BooleanClause, right: BooleanClause, pivot: RetentionLiteral): Option[BooleanClause] = {
     Option.when(left(pivot) && right(-pivot)) {

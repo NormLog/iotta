@@ -50,6 +50,7 @@ class RegressionSpec extends AnyFunSuite {
       val tautology = Annotated("t", Formula.Const(true))
       val direct = Prover.prove(p.theory, tautology, sos).get.asInstanceOf[UnconstrainedProof]
       assert(direct.derivation.usedNorms.isEmpty)
+      assert(direct.derivation.witness == direct.derivation.root)
       assert(direct.derivation.reachableSteps == Vector(direct.derivation.root))
     }
   }
@@ -101,7 +102,7 @@ class RegressionSpec extends AnyFunSuite {
       val r = proof.asInstanceOf[UnconstrainedProof].derivation
       assert(r.steps.exists(_.rule == CaseResolution))
       assert(r.usedNorms == Set(1, 2))
-      assert(TSTP(p, proof, "case.p").contains("inference(iotta_case_resolution,"))
+      assert(TSTP(p, proof, "case.p").contains("inference(iotta_case_resolution,[status(thm)],"))
     }
   }
 
@@ -141,6 +142,8 @@ class RegressionSpec extends AnyFunSuite {
       val r = Prover.prove(p.theory, p.goals.head, sos).get.asInstanceOf[SkepticalProof]
       val block = TSTP(p, r, "example.p")
       for (rule <- Seq("iotta_conflict", "iotta_extend", "iotta_deny,")) assert(block.contains(rule))
+      assert(block.contains("inference(iotta_out_resolution,[],"))
+      assert(block.contains("inference(resolution,[status(thm)],"))
       val extensions = block.linesIterator.filter(_.contains("inference(iotta_extend,")).toVector
       assert(extensions.nonEmpty && extensions.forall(_.contains(",denial]")))
       assert(r.steps(r.root).clause.isEmpty)
@@ -176,26 +179,26 @@ class RegressionSpec extends AnyFunSuite {
 
   test("certificate search accepts exactly the one-based norm indices of the theory") {
     val theory = constrained("tff(n,axiom,{$$norm} @ ($true,p)).", "", "credulous").theory
-    assert(FeasibilityCertificate.find(theory, Set(1)).exists(_.verifies(theory)))
+    assert(FeasibilitySearch.find(theory, Set(1)).exists(_.verifies(theory)))
     for (i <- Seq(-1, 0, 2)) {
-      val error = intercept[IllegalArgumentException](FeasibilityCertificate.find(theory, Set(1, i)))
+      val error = intercept[IllegalArgumentException](FeasibilitySearch.find(theory, Set(1, i)))
       assert(error.getMessage.contains(s"norm index $i"))
     }
     val empty = theory.copy(norms = Vector.empty)
-    assert(FeasibilityCertificate.find(empty, Set.empty).exists(_.verifies(empty)))
-    intercept[IllegalArgumentException](FeasibilityCertificate.find(empty, Set(1)))
+    assert(FeasibilitySearch.find(empty, Set.empty).exists(_.verifies(empty)))
+    intercept[IllegalArgumentException](FeasibilitySearch.find(empty, Set(1)))
   }
 
   test("omissions require a joint valuation only with Case, and reused heads constrain it") {
     val body = """tff(h,hypothesis,a | b). tff(n,axiom,{$$norm} @ (a,p)).
                |tff(m,axiom,{$$norm} @ (b,p)). tff(g,conjecture,p).""".stripMargin
     val p = constrained(body, "~p", "credulous")
-    assert(FeasibilityCertificate.find(p.theory, Set(1, 2)).exists(_.verifies(p.theory)))
-    assert(FeasibilityCertificate.find(constrained(body, "~p", "credulous", op = 2).theory, Set(1, 2)).isEmpty)
+    assert(FeasibilitySearch.find(p.theory, Set(1, 2)).exists(_.verifies(p.theory)))
+    assert(FeasibilitySearch.find(constrained(body, "~p", "credulous", op = 2).theory, Set(1, 2)).isEmpty)
     val chain = "tff(n,axiom,{$$norm} @ ($true,b)). tff(m,axiom,{$$norm} @ (b,p)). tff(g,conjecture,p)."
     val withoutReuse = constrained(chain, "~p", "credulous")
-    assert(FeasibilityCertificate.find(withoutReuse.theory, Set(1, 2)).exists(_.verifies(withoutReuse.theory)))
-    assert(FeasibilityCertificate.find(constrained(chain, "~p", "credulous", op = 3).theory, Set(1, 2)).isEmpty)
+    assert(FeasibilitySearch.find(withoutReuse.theory, Set(1, 2)).exists(_.verifies(withoutReuse.theory)))
+    assert(FeasibilitySearch.find(constrained(chain, "~p", "credulous", op = 3).theory, Set(1, 2)).isEmpty)
   }
 
   test("materialized output keeps the singleton support of its norm") {
@@ -204,6 +207,7 @@ class RegressionSpec extends AnyFunSuite {
       val p = constrained(body, "", "credulous", op, through = true)
       val c = Prover.prove(p.theory, p.goals.head, sos).get.asInstanceOf[CredulousProof]
       assert(c.derivation.support == Set(1) && c.derivation.usedNorms == Set(1))
+      assert(TSTP(p, c, "example.p").contains("inference(resolution,[status(thm)],"))
       val material = c.derivation.steps.find(_.rule == Materialization).get
       assert(material.support == Set(1) && material.parents.size == 2)
       val conflict = constrained(body, "a,~x", "credulous", op, through = true)
@@ -265,6 +269,7 @@ class RegressionSpec extends AnyFunSuite {
   }
 
   test("propositional resolution requires complementary literals on the same side") {
+    assertTypeError("val rule: SplitRule = Resolution")
     val body = Split(Side.In, Set(1), Set(4, 5))
     val input = Split(Side.In, Set.empty, Set(-4, 6))
     val head = Split(Side.Out, Set(-1), Set(4, 5))
@@ -289,6 +294,18 @@ class RegressionSpec extends AnyFunSuite {
     assert(active.active && !active.empty && active.pivots == Set(1))
     val empty = active.copy(guard = Set.empty)
     assert(empty.empty && empty.pivots.isEmpty && !empty.tautological)
+  }
+
+  test("only active outputs witness closure and only empty inputs require a witness") {
+    val empty = Split(Side.In, Set.empty, Set.empty)
+    val guarded = empty.copy(guard = Set(1))
+    val unit = empty.copy(clause = Set(1))
+    assert(empty.requiresWitness && !empty.outputWitness)
+    for (s <- Seq(guarded, unit)) assert(!s.requiresWitness && !s.outputWitness)
+    for (s <- Seq(empty, guarded, unit).map(_.copy(side = Side.Out))) {
+      assert(!s.requiresWitness)
+      assert(s.outputWitness == s.active)
+    }
   }
 
   test("reuse copies only initial heads and preserves the selector") {
