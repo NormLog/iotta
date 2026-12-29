@@ -1,6 +1,6 @@
 DESTDIR ?= $(HOME)/bin
 SBT ?= sbt
-.PHONY: all native install clean test compare
+.PHONY: all native install clean test
 all:
 	$(SBT) 'prover/assembly'
 	mkdir -p bin
@@ -22,9 +22,6 @@ install: all
 test: all
 	$(SBT) test
 	bin/iotta --help
-
-compare: all
-	PYTHONDONTWRITEBYTECODE=1 python3 compare.py
 
 clean:
 	$(SBT) clean
