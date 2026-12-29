@@ -10,7 +10,45 @@ import org.leoprover.iotta.tstp.TSTP
 
 /** Command-line application for a single NXF document or standard input. */
 object Main {
-  private val usage = "Usage: iotta [--strategy age-size] [--sos|--no-sos] [--proof] [--timeout SECONDS] FILE|-"
+  private val usage =
+    """IOtta is a theorem prover for propositional input/output logic. It checks
+      |whether each conjecture belongs to the output of the given norms and input.
+      |
+      |Usage
+      |  iotta [options] FILE   Read a UTF-8 TPTP NXF problem from FILE.
+      |  iotta [options] -      Read the problem from standard input.
+      |
+      |Options
+      |  --proof                Print a TSTP refutation immediately after each
+      |                         Theorem status.
+      |  --sos                  Enable set-of-support search (default).
+      |  --no-sos               Disable set-of-support search.
+      |  --strategy age-size    Select a minimum-weight clause four times, then
+      |                         the oldest clause. This is the only strategy.
+      |  --timeout SECONDS      Limit wall-clock time for the whole file, including
+      |                         I/O. Fractions are allowed. Default is 0 (unlimited).
+      |                         Blocked standard output can delay timeout handling.
+      |  -h, --help             Show this help and exit.
+      |
+      |Multiple conjectures
+      |  Supply at least one conjecture. IOtta checks them in declaration order,
+      |  starting a fresh search for each against the same norms and input.
+      |  Each result has the form "% SZS status STATUS for FILE#NAME" (stdin#NAME
+      |  for standard input). There is no aggregate SZS status.
+      |
+      |SZS status          Exit code  Meaning
+      |Theorem                     0  The conjecture belongs to the specified output.
+      |CounterSatisfiable          0  The conjecture is outside the specified output.
+      |Timeout                   124  The time limit expired during input or search.
+      |Inappropriate               2  The problem uses an unsupported NXF construct.
+      |InputError                  2  Invalid arguments or input, or an I/O error.
+      |ResourceOut                 1  IOtta exhausted the call stack.
+      |
+      |One exit code applies to the whole file. If all conjectures are decided,
+      |any combination of Theorem and CounterSatisfiable gives exit code 0.
+      |A timeout ends the run with exit code 124. IOtta reports Timeout once for
+      |the file during parsing, or for each pending conjecture during search.
+      |Previously reported results remain valid.""".stripMargin
 
   /** Decide each conjecture, reporting SZS statuses and optional TSTP refutations.
     * The timeout covers the whole input file. A blocked write to standard output can
@@ -37,7 +75,6 @@ object Main {
         it.next() match {
           case "--help" | "-h" =>
             println(usage)
-            println("Note: --timeout applies to the whole file. Blocked standard output can delay timeout handling.")
             return false
           case "--sos" => sos = true
           case "--no-sos" => sos = false
@@ -50,7 +87,7 @@ object Main {
           case other => throw IllegalArgumentException(s"Unexpected argument $other")
         }
       }
-      require(file.nonEmpty, usage)
+      if (file.isEmpty) throw IllegalArgumentException(s"Missing input file.\n\n$usage")
       true
     }
 
@@ -90,7 +127,8 @@ object Main {
         println(s"% SZS status Inappropriate for $file : ${e.getMessage}")
         sys.exit(2)
       case e: (IllegalArgumentException | java.io.IOException | TPTPParser.TPTPParseException) =>
-        println(s"% SZS status InputError for $file : ${e.getMessage}")
+        val target = if (file.isEmpty) "iotta" else file
+        println(s"% SZS status InputError for $target : ${e.getMessage}")
         sys.exit(2)
       case _: StackOverflowError =>
         println(s"% SZS status ResourceOut for $file")

@@ -30,7 +30,8 @@ tff(g1, conjecture, send_receipt).
 tff(g2, conjecture, paid).
 ```
 
-`bin/iotta receipt.p` reports one SZS status per conjecture.
+`bin/iotta receipt.p` reports one SZS status per conjecture and exits with code `0`
+because it decided both conjectures.
 
 ```text
 % SZS status Theorem for receipt.p#g1
@@ -48,7 +49,7 @@ within each role. A problem contains exactly one `logic` declaration for `$$iol`
 
 - Each `axiom` represents one norm `{$$norm} @ (body, head)`. Use `$true` as the body of an unconditional norm.
 - The `hypothesis` declarations form the input. Without hypotheses the input is empty.
-- IOtta checks each `conjecture` independently against the same norms and input. The CLI requires at least one conjecture.
+- Each `conjecture` is a separate query. The CLI requires at least one conjecture.
 
 Norm bodies and heads, hypotheses, conjectures and constraints are propositional formulas.
 Use atoms such as `paid` or `'order received'`, the constants `$true` and `$false`, and
@@ -88,14 +89,35 @@ fails under `$$skeptical`.
 
 | Option | Effect |
 |---|---|
-| `--proof` | Print a [TSTP refutation](PROOFS.md) for each theorem. |
+| `--proof` | Print a [TSTP refutation](PROOFS.md) immediately after each `Theorem` status. |
 | `--timeout SECONDS` | Limit wall-clock time for the whole file, including I/O. Fractions are allowed. Default is `0` (unlimited). |
 | `--sos`, `--no-sos` | Enable or disable set-of-support search (on by default). |
 | `--strategy age-size` | Select four minimum-weight clauses, then the oldest (only strategy). |
 | `-h`, `--help` | Show usage. |
 
-Exit codes are `0` for a completed run, `1` for stack exhaustion, `2` for invalid or
-unsupported input and `124` for timeout. Blocked output can delay timeout handling.
+### Multiple conjectures, SZS statuses and exit codes
+
+IOtta checks conjectures one at a time in declaration order. Each search starts
+from the same logic, norms and input. Derived clauses are local to that search.
+IOtta prints `% SZS status STATUS for FILE#NAME` for each result, using
+`stdin#NAME` for standard input. There is no aggregate SZS status.
+
+**One exit code applies to the whole file.** If IOtta decides all conjectures,
+it exits with `0` for any combination of `Theorem` and `CounterSatisfiable`.
+
+| SZS status | Exit code | Meaning |
+|---|---:|---|
+| `Theorem` | `0` | The conjecture belongs to the specified output. |
+| `CounterSatisfiable` | `0` | The conjecture is outside the specified output. |
+| `Timeout` | `124` | The time limit expired during input or search. |
+| `Inappropriate` | `2` | The problem uses an unsupported NXF construct. |
+| `InputError` | `2` | Invalid arguments or input, or an I/O error. |
+| `ResourceOut` | `1` | IOtta exhausted the call stack. |
+
+All conjectures share the time limit. If it expires during parsing, IOtta reports
+`Timeout` once for the file. During search, it reports `Timeout` for the current
+conjecture and each remaining conjecture. Earlier results remain valid, and the
+process exits with `124` in either case. Blocked output can delay timeout handling.
 
 ## Scala library
 
