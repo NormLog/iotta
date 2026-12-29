@@ -135,6 +135,43 @@ class RegressionSpec extends AnyFunSuite {
     }
   }
 
+  test("indexed TSTP names the admission witness and cites it once in either premise role") {
+    val norm = "tff(n,axiom,{$$norm} @ (a,p)). tff(g,conjecture,p)."
+    val annotation = """inference\((\w+),\[admission_witness\((d\d+)\)\],\[([^\]]+)\]\)""".r
+    for (independent <- Seq(true, false); sos <- Seq(true, false)) {
+      val input = if (independent) "$false" else "a"
+      val p = constrained(norm + s" tff(h,hypothesis,$input).", "", "credulous")
+      val proof = Prover.prove(p.theory, p.goals.head, sos).get
+      val block = TSTP(p, proof, "witness.p")
+      val parsed = Using.resource(Source.fromString(block))(TPTPParser.problem(_))
+      val annotations = annotation.findAllMatchIn(block).toVector
+      assert(annotations.size == 1)
+      val m = annotations.head
+      val witness = m.group(2)
+      val parents = m.group(3).split(",").toVector
+      assert(parsed.formulas.exists(_.name == witness))
+      assert(parents.count(_ == witness) == 1)
+      if (independent) {
+        assert(m.group(1) == Input.pretty && parents == Vector("src_0", "src_2", witness))
+      } else {
+        assert(m.group(1) == SelectorResolution.pretty && parents.size == 2)
+      }
+    }
+  }
+
+  test("reuse and materialization cite the logic declaration in both TSTP encodings") {
+    val chain = "tff(n,axiom,{$$norm} @ (a,b)). tff(m,axiom,{$$norm} @ (b,c)). " +
+      "tff(i,hypothesis,a). tff(g,conjecture,c)."
+    val implication = "tff(n,axiom,{$$norm} @ (a,x)). tff(g,conjecture,a => x)."
+    val cases = Seq((chain, 3, false, Reuse), (implication, 2, true, Materialization))
+    for ((body, op, through, rule) <- cases;
+         p <- Seq(problem(op, body, through), constrained(body, "", "credulous", op, through))) {
+      val proof = Prover.prove(p.theory, p.goals.head).get
+      val block = TSTP(p, proof, "logic.p")
+      assert(block.contains(s"inference(${rule.pretty},[],[src_0,"))
+    }
+  }
+
   test("skeptical proof uses Conflict, Extend and Deny") {
     val p = constrained("tff(n,axiom,{$$norm} @ ($true,p)). tff(m,axiom,{$$norm} @ ($true,q)). tff(g,conjecture,q).",
       "~p", "skeptical")
@@ -142,6 +179,9 @@ class RegressionSpec extends AnyFunSuite {
       val r = Prover.prove(p.theory, p.goals.head, sos).get.asInstanceOf[SkepticalProof]
       val block = TSTP(p, r, "example.p")
       for (rule <- Seq("iotta_conflict", "iotta_extend", "iotta_deny,")) assert(block.contains(rule))
+      val denials = block.linesIterator.filter(_.contains("inference(iotta_denied_goal,")).toVector
+      assert(denials.exists(line => line.contains("io_indexed(io_goal,") && line.contains("[src_0,src_3]")))
+      assert(denials.exists(line => line.contains("io_indexed(io_conflict,") && line.contains("[src_0]")))
       assert(block.contains("inference(iotta_out_resolution,[],"))
       assert(block.contains("inference(resolution,[status(thm)],"))
       val extensions = block.linesIterator.filter(_.contains("inference(iotta_extend,")).toVector

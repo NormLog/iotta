@@ -26,17 +26,16 @@ private[prover] final class FeasibilitySearch(theory: Theory) {
   }
 
   private def checkSelection(retained: Set[NormIndex], selected: Set[NormIndex]): Option[FeasibilityCertificate] = {
+    val conditions = FeasibilityCertificate.conditions(theory, retained, selected).iterator
     val valuations = Vector.newBuilder[Set[String]]
-    val ok = FeasibilityCertificate.conditions(theory, retained, selected).forall { fs =>
-      ModelFinder.find(fs).exists { valuation =>
-        valuations += valuation
-        true
+    while (conditions.hasNext) {
+      ModelFinder.find(conditions.next()) match {
+        case Some(valuation) => valuations += valuation
+        case None => return None
       }
     }
-    Option.when(ok) {
-      val vs = valuations.result()
-      FeasibilityCertificate(retained, selected, vs.head, vs.tail)
-    }
+    val models = valuations.result()
+    Some(FeasibilityCertificate(retained, selected, models.head, models.tail))
   }
 }
 

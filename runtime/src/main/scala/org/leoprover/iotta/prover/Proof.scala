@@ -45,13 +45,14 @@ object Step {
     Step(split, rule, premises.map(_._1), None, support)
   }
 
-  /** Attach an output witness to an empty input split clause and include its norm support.
-    * @throws IllegalArgumentException unless the justification requires a witness and the witness
-    *                                  is an active output split clause.
+  /** Admit a pending empty input split clause with an output witness and include its norm support.
+    * @throws IllegalArgumentException if the input is ineligible or already admitted,
+    *                                  or the witness is not an active output split clause.
     */
   def admit(justification: Step, witness: Premise): Step = {
     val (i, output) = witness
     require(justification.split.requiresWitness, "Admission requires an empty input split clause")
+    require(justification.admissionWitness.isEmpty, "The input step has already been admitted")
     require(output.split.outputWitness, "The witness must be an active output split clause")
     justification.copy(support = justification.support ++ output.support, admissionWitness = Some(i))
   }

@@ -67,6 +67,17 @@ class InitialRuleSpec extends AnyFunSuite {
     assert(copy.split.outputWitness && copy.admissionWitness.isEmpty)
   }
 
+  test("alternative witnesses admit the original input independently and cannot replace an existing witness") {
+    val cnf = Clausification()
+    val pending = Step.initial(Input(Const(false), cnf).head, "i")
+    val first = Step.initial(Head(Norm(p, Const(false)), 1, cnf).head, "n", Set(1))
+    val second = Step.initial(Head(Norm(q, Const(false)), 2, cnf).head, "m", Set(2))
+    val admitted = Step.admit(pending, (0, first))
+    assert(admitted.support == Set(1))
+    intercept[IllegalArgumentException](Step.admit(admitted, (1, second)))
+    assert(Step.admit(pending, (1, second)).support == Set(2))
+  }
+
   test("the search records names, parents and norm supports for multi-clause sources") {
     val logic = Annotated("logic", Logic(OutOperator.Out4, throughput = true))
     val norm = Annotated("n", Norm(Or(Atom("a"), Atom("b")), And(p, q)))

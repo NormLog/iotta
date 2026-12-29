@@ -10,7 +10,32 @@ object TSTP {
   // Classical resolution introduced by the rendering of a membership proof.
   private val resolution = "resolution"
 
-  private def status(theorem: Boolean): String = if (theorem) "[status(thm)]" else "[]"
+  /** The query established by an indexed split derivation. */
+  private enum Query(val tag: String) {
+    case Goal extends Query("goal")
+    case Conflict extends Query("conflict")
+  }
+
+  /** Reuse and materialization cite the logic declaration as well as their split premises. */
+  private def splitParents(step: Step, sources: TSTPSourceIndex, denial: Vector[String],
+                           id: StepIndex => String): Vector[String] = step.source match {
+    case Some(_) if step.rule == DeniedGoal => denial
+    case Some(name) => Vector(sources.logic, sources.source(step.rule, name))
+    case None =>
+      val parents = step.parents.map(id)
+      step.rule match {
+        case Reuse | Materialization => sources.logic +: parents
+        case _ => parents
+      }
+  }
+
+  /** Name the admission witness explicitly. Append it only when it is an additional premise. */
+  private def inference(rule: String, parents: Vector[String], theorem: Boolean,
+                        witness: Option[String] = None): String = {
+    val info = Option.when(theorem)("status(thm)").toVector ++ witness.map(id => s"admission_witness($id)")
+    val references = parents ++ witness.filterNot(parents.contains)
+    s"inference($rule,[${info.mkString(",")}],[${references.mkString(",")}])"
+  }
 
   /** Render the proof's goal using the problem's file declarations. The goal may be external.
     * @throws IllegalArgumentException if the problem and proof have different theories.
@@ -45,6 +70,7 @@ object TSTP {
     val needed = derivation.reachableSteps
     val gateNeeded = derivation.steps(derivation.root).split.requiresWitness
     val gate = prefix + "all_selected"
+    val denial = Vector(sources.logic, "denial")
 
     def selector(i: NormIndex): String = s"${prefix}s$i"
 
@@ -78,18 +104,11 @@ object TSTP {
       if (literals.isEmpty) "$false" else literals.mkString(" | ")
     }
 
-    def parents(step: Step): Vector[String] = step.source match {
-      case Some(_) if step.rule == DeniedGoal => Vector(sources.logic, "denial")
-      case Some(name) => Vector(sources.logic, sources.source(step.rule, name))
-      case None =>
-        val ids = step.parents.map(j => s"c$j")
-        if (step.rule == Reuse || step.rule == Materialization) sources.logic +: ids else ids
-    }
-
     def emitStep(i: StepIndex): Unit = {
       val step = derivation.steps(i)
-      val inference = s"inference(${step.rule.pretty},${status(step.rule.isResolution)},[${parents(step).mkString(",")}])"
-      out += s"cnf(c$i,plain,(${clause(step.split)}),$inference)."
+      val parents = splitParents(step, sources, denial, j => s"c$j")
+      val origin = inference(step.rule.pretty, parents, step.rule.isResolution)
+      out += s"cnf(c$i,plain,(${clause(step.split)}),$origin)."
     }
 
     declarations()
@@ -122,11 +141,12 @@ object TSTP {
     private def valuation(xs: Set[String]): String = list(xs.toVector.sorted.map(atom))
 
     private def emit(form: String, rule: String, parents: Vector[String],
-                     asCNF: Boolean = false, theorem: Boolean = false): String = {
+                     asCNF: Boolean = false, theorem: Boolean = false, witness: Option[String] = None): String = {
       val id = s"d$count"
       count += 1
       val lang = if (asCNF) "cnf" else "fof"
-      lines += s"$lang($id,plain,($form),inference($rule,${status(theorem)},[${parents.mkString(",")}]))."
+      val origin = inference(rule, parents, theorem, witness)
+      lines += s"$lang($id,plain,($form),$origin)."
       id
     }
 
@@ -138,8 +158,13 @@ object TSTP {
       emit(record, "iotta_feas", premises)
     })
 
-    private def refutation(r: Refutation, query: String): String = {
+    private def refutation(r: Refutation, query: Query): String = {
       val ids = mutable.Map.empty[StepIndex, String]
+      val querySymbol = prefix + query.tag
+      val denial = query match {
+        case Query.Goal => context
+        case Query.Conflict => Vector(sources.logic)
+      }
 
       def signed(l: Pivot, symbol: String): String = {
         if (l < 0) s"${prefix}neg($symbol)" else s"${prefix}pos($symbol)"
@@ -150,29 +175,23 @@ object TSTP {
         val guard = list(s.guard.toVector.sorted.map(l => signed(l, s"${prefix}n${l.abs}")))
         val clause = list(s.clause.toVector.sorted.map(l => signed(l, atom(r.atoms(l.abs - 1)))))
         val side = if (s.side == Side.In) "input" else "output"
-        s"${prefix}indexed($prefix$query,${indices(step.support)},$prefix$side,$guard,$clause)"
-      }
-
-      def premises(step: Step): Vector[String] = step.source match {
-        case Some(_) if step.rule == DeniedGoal => if (query == "conflict") Vector(sources.logic) else context
-        case Some(name) => Vector(sources.logic, sources.source(step.rule, name))
-        case None => step.parents.map(ids)
+        s"${prefix}indexed($querySymbol,${indices(step.support)},$prefix$side,$guard,$clause)"
       }
 
       for (i <- r.reachableSteps) {
         val step = r.steps(i)
-        val parents = premises(step) ++ step.admissionWitness.map(ids)
-        ids(i) = emit(judgement(step), step.rule.pretty, parents)
+        val parents = splitParents(step, sources, denial, ids)
+        ids(i) = emit(judgement(step), step.rule.pretty, parents, witness = step.admissionWitness.map(ids))
       }
-      emit(s"${prefix}closed($prefix$query,${indices(r.support)})", "iotta_close", Vector(ids(r.root)))
+      emit(s"${prefix}closed($querySymbol,${indices(r.support)})", "iotta_close", Vector(ids(r.root)))
     }
 
     private def skeptical(proof: SkepticalProof): Unit = {
       val ids = mutable.Map.empty[BooleanStepIndex, String]
 
       def premises(inference: BooleanInference): Vector[String] = inference match {
-        case ByConflict(r) => Vector(refutation(r, "conflict"), "denial")
-        case ByDeny(r) => Vector(refutation(r, "goal"), "denial")
+        case ByConflict(r) => Vector(refutation(r, Query.Conflict), "denial")
+        case ByDeny(r) => Vector(refutation(r, Query.Goal), "denial")
         case ByExtend(c, _) => Vector(certificate(c), "denial")
         case ByResolution(l, r, _) => Vector(ids(l), ids(r))
       }
@@ -196,7 +215,7 @@ object TSTP {
       lines += s"fof(denial,negated_conjecture,~ ${prefix}member,inference(iotta_deny_membership,[],[${context.mkString(",")}]))."
       proof match {
         case c: CredulousProof =>
-          val parents = Vector(refutation(c.derivation, "goal"), certificate(c.certificate))
+          val parents = Vector(refutation(c.derivation, Query.Goal), certificate(c.certificate))
           val member = emit(prefix + "member", "iotta_cred", parents)
           emit("$false", resolution, Vector(member, "denial"), theorem = true)
         case s: SkepticalProof => skeptical(s)
