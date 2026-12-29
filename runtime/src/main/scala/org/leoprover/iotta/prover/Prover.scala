@@ -38,6 +38,8 @@ private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolea
   private val logic = theory.logic.value
   // Derivations refer to earlier steps by position.
   private var steps = Vector.empty[Step]
+  // SoS membership of recorded clauses, indexed by their position in this search.
+  private val sosMarked = mutable.BitSet.empty
   // Only minimal supports are indexed. Earlier derivations keep their step indices.
   private val known = mutable.Map.empty[(Split, Boolean), mutable.ArrayBuffer[Set[NormIndex]]]
   // Split weights count propositional literals twice and selectors once.
@@ -65,20 +67,43 @@ private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolea
 
   private def seed(): Unit = {
     for ((norm, j) <- theory.norms.zipWithIndex) seedNorm(norm, j + 1)
-    for (in <- theory.inputs; input <- Input(in, converter)) {
-      offer(input)
-      Throughput(input, logic).foreach(offer)
+    for (in <- theory.inputs; input <- Input(in.value, converter)) {
+      offerInitial(input, in.name)
+      // Even an empty input awaiting admission can supply a throughput clause.
+      for (split <- Throughput(input, logic)) {
+        offer(Step(split, Throughput, Vector.empty, Some(in.name)))
+      }
     }
-    DeniedGoal(query, converter).foreach(offer)
+    DeniedGoal(query.value, converter).foreach(offerInitial(_, query.name))
   }
 
   private def seedNorm(norm: Annotated[Norm], i: NormIndex): Unit = {
-    val heads = Head(norm, i, converter, indexed).flatMap(offer)
-    val bodies = DeniedBody(norm, i, converter, indexed).flatMap(offer)
-    for (head <- heads) Reuse(head, logic).foreach(offer)
-    if (Materialization.enabled(logic)) {
-      for (body <- bodies; head <- heads) Materialization(body, head, logic).foreach(offer)
+    val support = if (indexed) Set(i) else Set.empty[NormIndex]
+    val heads = Head(norm.value, i, converter).flatMap(offerInitial(_, norm.name, support))
+    val bodies = DeniedBody(norm.value, i, converter).flatMap(offerInitial(_, norm.name, support))
+    for ((h, head) <- heads; split <- Reuse(head, logic)) {
+      offerDerived(split, Reuse, Vector(h))
     }
+    if (Materialization.enabled(logic)) {
+      for ((b, body) <- bodies; (h, head) <- heads; split <- Materialization(body, head, logic)) {
+        offerDerived(split, Materialization, Vector(b, h))
+      }
+    }
+  }
+
+  /** Keep each admitted source with its proof index for subsequent source rules. */
+  private def offerInitial(clause: InitialClause, name: String,
+                           support: Set[NormIndex] = Set.empty): Option[(StepIndex, InitialClause)] = {
+    val step = Step(clause.split, clause.rule, Vector.empty, Some(name), support)
+    offer(step).map(i => (i, clause))
+  }
+
+  /** A derived split inherits the norm supports of its premises. */
+  private def offerDerived(split: Split, rule: SplitRule, parents: Vector[StepIndex]): Unit = {
+    val support = if (indexed) {
+      parents.foldLeft(Set.empty[NormIndex])((used, i) => used ++ steps(i).support)
+    } else Set.empty[NormIndex]
+    offer(Step(split, rule, parents, None, support))
   }
 
   private def record(step: Step): StepIndex = {
@@ -115,30 +140,33 @@ private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolea
     if (step.split.empty && closed.add(step.support)) terminal(i, i)
   }
 
-  private def sosMarked(s: Split, rule: SplitRule): Boolean = {
+  private def weight(s: Split): Int = 2 * s.clause.size + s.guard.size
+
+  private def mark(s: Split, rule: SplitRule): Boolean = {
     if (!sos) false
     else if (rule == SelectorResolution) true
     else if (s.active) s.guard.forall(_ > 0)
     else rule == DeniedGoal || rule.isResolution || s.clause.forall(_ > 0)
   }
 
-  private def insert(step: Step): Option[Premise] = {
+  private def insert(step: Step): Option[StepIndex] = {
     val s = step.split
-    val supports = known.getOrElseUpdate((s, step.sosMarked), mutable.ArrayBuffer.empty)
+    val marked = mark(s, step.rule)
+    val supports = known.getOrElseUpdate((s, marked), mutable.ArrayBuffer.empty)
     if (!SplitSearch.addMinimalSupport(supports, step.support)) return None
     val i = record(step)
+    if (marked) sosMarked += i
     if (s.side == Side.Out) {
       if (s.active) registerOutput(i) else pendingOutput += 1
     }
-    if (!s.empty) pending.enqueue(i, s.weight)
-    Some((i, step))
+    if (!s.empty) pending.enqueue(i, weight(s))
+    Some(i)
   }
 
-  /** Return the recorded premise if the candidate is admitted for further inferences. */
-  private def offer(candidate: Step): Option[Premise] = {
-    val s = candidate.split
+  /** Return the proof index if the candidate is admitted for further inferences. */
+  private def offer(step: Step): Option[StepIndex] = {
+    val s = step.split
     if (s.tautological) return None
-    val step = if (sosMarked(s, candidate.rule)) candidate.copy(sosMarked = true) else candidate
     if (s.side == Side.In && s.empty) {
       registerInput(step)
       None
@@ -152,14 +180,14 @@ private class SplitSearch(theory: Theory, query: Annotated[Formula], sos: Boolea
   def advance(): Unit = {
     val i = pending.dequeue()
     val selected = steps(i)
-    val left: Premise = (i, selected)
     if (!selected.split.active && selected.split.side == Side.Out) pendingOutput -= 1
     val domain = Option.unless(selected.split.active)(selected.split.side)
     val pivots = selected.split.pivots
     for (pivot <- pivots.toVector.sorted; bucket <- partners.get((domain, -pivot)); j <- bucket) {
-      val other = steps(j)
-      if (!sos || selected.sosMarked || other.sosMarked) {
-        Resolution(left, (j, other), pivot, logic.operator).foreach(offer)
+      if (!sos || sosMarked(i) || sosMarked(j)) {
+        Resolution(selected.split, steps(j).split, pivot, logic.operator).foreach { case (split, rule) =>
+          offerDerived(split, rule, Vector(i, j))
+        }
       }
     }
     for (pivot <- pivots) {

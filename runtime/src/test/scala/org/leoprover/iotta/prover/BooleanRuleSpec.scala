@@ -11,10 +11,23 @@ class BooleanRuleSpec extends AnyFunSuite {
     assertTypeError("val invalid: BooleanRule = SelectorResolution")
     assertTypeError("def invalid(search: BooleanSearch): Unit = { search.refutation = None }")
     assertTypeError("def invalid(search: SplitSearch): Unit = search.terminals.clear()")
-    assertTypeError("def invalid(search: BooleanSearch, in: BooleanInference): Unit = search.offer(Set(1), in)")
+    assertTypeError("def invalid(search: BooleanSearch, step: BooleanStep): Unit = search.offer(Set(1), step)")
+    assertTypeError("def invalid(inference: BooleanInference) = BooleanStep(Set(1), inference)")
+    assertTypeError("def invalid(step: Step) = step.sosMarked")
+    assertTypeError("def invalid(step: BooleanStep) = step.sosMarked")
   }
 
-  test("Boolean sources determine their clauses and resolution records its indexed premises") {
+  test("the Boolean calculus operates on norm sets and clauses alone") {
+    val support = Set(1, 2)
+    assert(Conflict(support) == Set(-1, -2))
+    assert(Deny(support) == Set(-1, -2))
+    assert(Conflict(Set.empty).isEmpty && Deny(Set.empty).isEmpty)
+    assert(Extend(support, 1, Set(1, 2, 3)) == Set(1, 3))
+    assert(Extend(support, 2, support) == Set(2))
+    assert(BooleanResolution(Deny(support), Extend(support, 2, support), -2).contains(Set(-1)))
+  }
+
+  test("Boolean proof construction records the evidence for each raw conclusion") {
     val goal = Annotated("goal", And(Atom("p"), Atom("q")))
     val mode = OutputMode.Skeptical(Vector(Not(goal.value)))
     val logic = Annotated("logic", Logic(OutOperator.Out1, throughput = false, mode))
@@ -26,19 +39,20 @@ class BooleanRuleSpec extends AnyFunSuite {
     val terminal = search.takeTerminal()
     assert(!search.hasTerminal)
     assert(terminal.support == Set(1, 2))
-    assert(Conflict(terminal).conclusion == Set(-1, -2))
-    val deny = Deny(terminal)
-    assert(deny.conclusion == Set(-1, -2))
+    val conflict = BooleanStep.conflict(terminal)
+    assert(conflict.clause == Set(-1, -2) && conflict.inference == BooleanInference.ByConflict(terminal))
+    val deny = BooleanStep.deny(terminal)
+    assert(deny.clause == Set(-1, -2) && deny.inference == BooleanInference.ByDeny(terminal))
     val certificate = FeasibilityCertificate.find(theory, Set(1, 3)).get
-    val extend = Extend(certificate, 1, Set(1, 2, 3))
-    assert(extend.conclusion == Set(1, 2))
+    val extend = BooleanStep.extend(certificate, 1, Set(1, 2, 3))
+    assert(extend.clause == Set(1, 2) && extend.inference == BooleanInference.ByExtend(certificate, 1))
 
-    val left: BooleanPremise = (2, BooleanStep(deny, sosMarked = false))
-    val right: BooleanPremise = (5, BooleanStep(extend, sosMarked = true))
-    assert(BooleanResolution(left, right, 1).isEmpty)
-    val result = BooleanResolution(left, right, -1).get
-    assert(result.left == 2 && result.right == 5 && result.pivot == -1)
+    val left: BooleanPremise = (2, deny)
+    val right: BooleanPremise = (5, extend)
+    assert(BooleanStep.resolve(left, right, 1).isEmpty)
+    val result = BooleanStep.resolve(left, right, -1).get
+    assert(result.inference == BooleanInference.ByResolution(2, 5, -1))
     // Tautology deletion belongs to the search.
-    assert(result.conclusion == Set(-2, 2))
+    assert(result.clause == Set(-2, 2))
   }
 }

@@ -2,6 +2,7 @@ package org.leoprover.iotta.tstp
 
 import org.leoprover.iotta.*
 import org.leoprover.iotta.prover.*
+import org.leoprover.iotta.prover.BooleanInference.*
 import scala.collection.mutable
 
 /** Renders a membership proof as an SZS-delimited TSTP refutation. */
@@ -166,13 +167,13 @@ object TSTP {
       val ids = mutable.Map.empty[BooleanStepIndex, String]
 
       def premises(inference: BooleanInference): Vector[String] = inference match {
-        case Conflict(r) => Vector(terminal(r, "conflict"), "denial")
-        case Deny(r) => Vector(terminal(r, "goal"), "denial")
-        case Extend(c, _, _) => Vector(certificate(c), "denial")
-        case BooleanResolution(l, r, _, _) => Vector(ids(l), ids(r))
+        case ByConflict(r) => Vector(terminal(r, "conflict"), "denial")
+        case ByDeny(r) => Vector(terminal(r, "goal"), "denial")
+        case ByExtend(c, _) => Vector(certificate(c), "denial")
+        case ByResolution(l, r, _) => Vector(ids(l), ids(r))
       }
 
-      def clause(literals: Set[RetentionLiteral]): String = {
+      def clause(literals: BooleanClause): String = {
         if (literals.isEmpty) "$false"
         else literals.toVector.sorted.map(l => (if (l < 0) "~ " else "") + s"${prefix}u${l.abs}").mkString(" | ")
       }

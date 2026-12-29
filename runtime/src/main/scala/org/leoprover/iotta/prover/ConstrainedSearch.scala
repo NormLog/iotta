@@ -7,8 +7,10 @@ import scala.collection.mutable
 private class BooleanSearch(sos: Boolean) {
   // Boolean proof steps in derivation order.
   private var steps = Vector.empty[BooleanStep]
+  // SoS membership is local to this Boolean search.
+  private val sosMarked = mutable.BitSet.empty
   // Keep different SoS marks distinct during duplicate elimination.
-  private val known = mutable.Set.empty[(Set[RetentionLiteral], Boolean)]
+  private val known = mutable.Set.empty[(BooleanClause, Boolean)]
   // Boolean weight is the number of retention literals.
   private val pending = SizeAgeQueue[BooleanStepIndex]()
   // Processed clauses indexed by their signed literals.
@@ -21,12 +23,13 @@ private class BooleanSearch(sos: Boolean) {
   def refutation: Option[(Vector[BooleanStep], BooleanStepIndex)] = result
 
   /** Add a new non-tautological clause or record a completed refutation. */
-  def offer(inference: BooleanInference): Unit = {
-    val clause = inference.conclusion
-    val sosMarked = sos && (inference.rule.isResolution || clause.forall(_ > 0))
-    if (refutation.isEmpty && !clause.exists(i => clause(-i)) && known.add((clause, sosMarked))) {
+  def offer(step: BooleanStep): Unit = {
+    val clause = step.clause
+    val marked = sos && (step.rule.isResolution || clause.forall(_ > 0))
+    if (refutation.isEmpty && !clause.exists(i => clause(-i)) && known.add((clause, marked))) {
       val i = steps.size
-      steps :+= BooleanStep(inference, sosMarked)
+      steps :+= step
+      if (marked) sosMarked += i
       if (clause.isEmpty) result = Some((steps, i))
       else pending.enqueue(i, clause.size)
     }
@@ -41,9 +44,8 @@ private class BooleanSearch(sos: Boolean) {
     val step = steps(i)
     val left: BooleanPremise = (i, step)
     for (lit <- step.clause; bucket <- partners.get(-lit); j <- bucket) {
-      val other = steps(j)
-      if (!sos || step.sosMarked || other.sosMarked) {
-        BooleanResolution(left, (j, other), lit).foreach(offer)
+      if (!sos || sosMarked(i) || sosMarked(j)) {
+        BooleanStep.resolve(left, (j, steps(j)), lit).foreach(offer)
       }
     }
     for (lit <- step.clause) partners.getOrElseUpdate(lit, mutable.ArrayBuffer.empty) += i
@@ -88,7 +90,7 @@ private class ConstrainedSearch(theory: Theory, goal: Annotated[Formula], sos: B
 
     def work(search: SplitSearch): Boolean = search.hasWork || search.hasTerminal
 
-    def advance(search: SplitSearch, source: Refutation => BooleanInference): Unit = {
+    def advance(search: SplitSearch, source: Refutation => BooleanStep): Unit = {
       if (search.hasTerminal) bool.offer(source(search.takeTerminal()))
       else if (search.hasWork) search.advance()
     }
@@ -97,7 +99,7 @@ private class ConstrainedSearch(theory: Theory, goal: Annotated[Formula], sos: B
       if (candidates.hasNext) feasibility.schedule(candidates.next())
       if (feasibility.hasWork) {
         for (cert <- feasibility.advance(); i <- cert.retained) {
-          bool.offer(Extend(cert, i, all))
+          bool.offer(BooleanStep.extend(cert, i, all))
         }
       }
     }
@@ -106,8 +108,8 @@ private class ConstrainedSearch(theory: Theory, goal: Annotated[Formula], sos: B
     def hasWork: Boolean = work(query) || work(conflict) || bool.hasWork || candidates.hasNext || feasibility.hasWork
 
     while (bool.refutation.isEmpty && hasWork) {
-      advance(query, Deny.apply)
-      advance(conflict, Conflict.apply)
+      advance(query, BooleanStep.deny)
+      advance(conflict, BooleanStep.conflict)
       if (bool.refutation.isEmpty) extend()
       if (bool.refutation.isEmpty && bool.hasWork) bool.advance()
     }
