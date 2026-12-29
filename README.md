@@ -67,7 +67,8 @@ Parameters may occur in any order, each at most once.
 
 A *repair* is an inclusion-maximal subset of the norms whose output is consistent
 with the constraints. Even an empty constraint list requires a consistent output
-in constrained mode.
+in constrained mode. If there are no repairs, every skeptical query succeeds and
+every credulous query fails.
 
 For a credulous query, replace the `logic` declaration in `receipt.p` with the following one.
 

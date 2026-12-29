@@ -31,8 +31,10 @@ IOtta omits unused derivation steps.
   follow in that order. Norm indices start at **one**, in declaration order.
   Unconstrained proofs omit unused norm and input declarations. Indexed proofs
   include the entire theory.
-- `file('receipt.p',n1)` identifies a source declaration. If a name is ambiguous,
-  IOtta cites only the file. A goal supplied through the API and absent from the
+- `file('receipt.p',n1)` identifies a source declaration. If several logical
+  declarations share a name, IOtta cites only the file. IOtta discards type
+  declarations during parsing and warns on stderr if one shares a name with
+  a logical declaration. A goal supplied through the API and absent from the
   document has no file reference.
 - `c0`, `c1`, … are original split step identifiers and can have gaps. Indexed
   proofs use consecutive identifiers `d0`, `d1`, … across all embedded derivations,
