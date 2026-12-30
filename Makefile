@@ -22,6 +22,7 @@ install: all
 test: all
 	$(SBT) test
 	bin/iotta --help
+	bin/iotta --version
 
 clean:
 	$(SBT) clean

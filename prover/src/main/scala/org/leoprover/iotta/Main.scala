@@ -28,6 +28,7 @@ object Main {
       |  --timeout SECONDS      Limit wall-clock time for the whole file, including
       |                         I/O. Fractions are allowed. Default is 0 (unlimited).
       |                         Blocked standard output can delay timeout handling.
+      |  --version              Show the IOtta version and exit.
       |  -h, --help             Show this help and exit.
       |
       |Multiple conjectures
@@ -75,6 +76,9 @@ object Main {
         it.next() match {
           case "--help" | "-h" =>
             println(usage)
+            return false
+          case "--version" =>
+            println(s"IOtta ${BuildInfo.version}")
             return false
           case "--sos" => sos = true
           case "--no-sos" => sos = false

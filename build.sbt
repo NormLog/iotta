@@ -1,7 +1,7 @@
 ThisBuild / scalaVersion := "3.9.0"
 ThisBuild / scalacOptions += "-no-indent"
 ThisBuild / organization := "org.leoprover"
-ThisBuild / version := "1.0.0"
+ThisBuild / version := "1.0"
 
 lazy val tptpParser = "io.github.leoprover" %% "scala-tptp-parser" % "1.8.0"
 
@@ -10,6 +10,18 @@ lazy val root = project.in(file(".")).aggregate(prover, runtime).settings(publis
 lazy val prover = project.settings(
   name := "iotta-prover",
   libraryDependencies += tptpParser,
+
+  Compile / sourceGenerators += Def.task {
+    val file = (Compile / sourceManaged).value / "BuildInfo.scala"
+    IO.write(file,
+      s"""package org.leoprover.iotta
+         |
+         |private[iotta] object BuildInfo {
+         |  val version: String = "${version.value}"
+         |}
+         |""".stripMargin)
+    Seq(file)
+  }.taskValue,
 
   Compile / mainClass := Some("org.leoprover.iotta.Main"),
   assembly / mainClass := (Compile / mainClass).value,
