@@ -93,6 +93,7 @@ fails under `$$skeptical`.
 | `--timeout SECONDS` | Limit wall-clock time for the whole file, including I/O. Fractions are allowed. Default is `0` (unlimited). |
 | `--sos`, `--no-sos` | Enable or disable set-of-support search (on by default). |
 | `--strategy age-size` | Select four minimum-weight clauses, then the oldest (only strategy). |
+| `--version` | Show the IOtta version and exit. No input file is required. |
 | `-h`, `--help` | Show usage. |
 
 ### Multiple conjectures, SZS statuses and exit codes
@@ -150,9 +151,18 @@ import scala.util.Using
 ```
 
 `Prover.prove(theory, goal, sos = true)` returns `Option[MembershipProof]` and leaves
-timeout handling to the caller. A `Theory` contains the logic, norms and inputs.
+timeout handling to the caller. The package `org.leoprover.iotta.calculus` defines
+the inference rules, proof types and feasibility certificates.
+
+A `Theory` contains the logic, norms and inputs.
 You can parse a file without conjectures and supply a goal such as
 `Annotated("g3", Formula.Atom("issue_receipt"))` directly.
+
+To check feasibility, import `org.leoprover.iotta.prover.FeasibilitySearch` and call
+`FeasibilitySearch.find(theory, retained)`. The argument `retained` is a
+`Set[NormIndex]`. Norms are numbered from 1 in declaration order. The method
+returns `Some(certificate)` if the retained norms are feasible and `None` otherwise.
+
 Run `sbt runtime/doc` in the IOtta directory to generate the API documentation.
 
 ## License
