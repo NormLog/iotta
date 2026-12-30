@@ -1,11 +1,11 @@
 package org.leoprover.iotta.tstp
 
 import org.leoprover.iotta.*
-import org.leoprover.iotta.prover.*
-import org.leoprover.iotta.prover.BooleanInference.*
+import org.leoprover.iotta.calculus.*
+import org.leoprover.iotta.calculus.BooleanInference.*
 import scala.collection.mutable
 
-/** Renders a membership proof as an SZS-delimited TSTP refutation. */
+/** Renders a [[org.leoprover.iotta.calculus.MembershipProof MembershipProof]] as an SZS-delimited TSTP refutation. */
 object TSTP {
   // Classical resolution introduced by the rendering of a membership proof.
   private val resolution = "resolution"

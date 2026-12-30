@@ -1,6 +1,7 @@
 package org.leoprover.iotta.prover
 
 import org.leoprover.iotta.*
+import org.leoprover.iotta.calculus.FeasibilityCertificate
 import scala.collection.mutable
 
 /** Interleaves feasibility checks for several retained norm sets. */
@@ -41,7 +42,9 @@ private[prover] final class FeasibilitySearch(theory: Theory) {
 
 /** Search for a feasibility certificate for a single retained norm set. */
 object FeasibilitySearch {
-  /** Return a certificate for the retained norm indices if one exists.
+  /** Search for a [[org.leoprover.iotta.calculus.FeasibilityCertificate FeasibilityCertificate]]
+    * for the retained norm indices.
+    * Return `None` if no selection of heads admits the required valuations.
     * @throws IllegalArgumentException if a retained index is outside the range `1 to theory.norms.size`.
     */
   def find(theory: Theory, retained: Set[NormIndex]): Option[FeasibilityCertificate] = {

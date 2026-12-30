@@ -1,10 +1,8 @@
-package org.leoprover.iotta.prover
-
-import org.leoprover.iotta.{AtomId, Clausification, Formula, Literal}
+package org.leoprover.iotta
 
 /** Propositional model search by branching on a literal of a shortest clause. */
-private[prover] object ModelFinder {
-  /** Return the true atoms of a satisfying valuation, or None if the formulas are inconsistent.
+private[iotta] object ModelFinder {
+  /** Return the true atoms of a valuation satisfying all formulas, or `None` if they are inconsistent.
     * All atoms outside the returned set are false.
     */
   def find(formulas: Iterable[Formula]): Option[Set[String]] = {

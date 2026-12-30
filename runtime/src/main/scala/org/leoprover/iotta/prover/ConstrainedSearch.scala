@@ -1,6 +1,7 @@
 package org.leoprover.iotta.prover
 
 import org.leoprover.iotta.*
+import org.leoprover.iotta.calculus.{BooleanStep, CredulousProof, Refutation, SkepticalProof}
 import scala.collection.mutable
 
 /** Combines norm-indexed goal derivations with feasibility searches for one query. */

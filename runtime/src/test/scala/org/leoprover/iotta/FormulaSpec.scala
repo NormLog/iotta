@@ -2,7 +2,8 @@ package org.leoprover.iotta
 
 import leo.modules.input.TPTPParser
 import org.leoprover.iotta.Formula.*
-import org.leoprover.iotta.prover.{FeasibilityCertificate, Prover}
+import org.leoprover.iotta.calculus.FeasibilityCertificate
+import org.leoprover.iotta.prover.Prover
 import org.leoprover.iotta.tstp.TSTP
 import org.scalatest.funsuite.AnyFunSuite
 

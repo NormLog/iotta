@@ -1,4 +1,4 @@
-package org.leoprover.iotta.prover
+package org.leoprover.iotta.calculus
 
 import org.leoprover.iotta.{Annotated, Formula, NormIndex, Theory}
 import scala.collection.mutable
@@ -151,7 +151,10 @@ case class Refutation(steps: Vector[Step], root: StepIndex, selectors: SelectorC
   }
 }
 
-/** Evidence that the goal belongs to the output of the theory. */
+/** Evidence that the goal belongs to the output of the theory.
+  * The output mode determines whether the evidence is a split refutation, a refutation
+  * with a feasibility certificate, or a Boolean refutation over retained norms.
+  */
 sealed trait MembershipProof {
   /** The theory supplied to the prover, including its output mode. */
   def theory: Theory

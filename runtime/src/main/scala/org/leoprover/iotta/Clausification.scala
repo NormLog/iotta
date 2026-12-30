@@ -3,7 +3,7 @@ package org.leoprover.iotta
 import scala.collection.mutable
 import org.leoprover.iotta.Formula.*
 
-/** Converts formulas to clauses using a shared atom numbering for one search. */
+/** Converts propositional formulas to clauses with a shared atom numbering per instance. */
 final class Clausification {
   // Insertion order determines the inverse map from indices to names.
   private val atoms = mutable.LinkedHashMap.empty[String, AtomId]

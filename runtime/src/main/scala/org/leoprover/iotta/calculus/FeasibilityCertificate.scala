@@ -1,4 +1,4 @@
-package org.leoprover.iotta.prover
+package org.leoprover.iotta.calculus
 
 import org.leoprover.iotta.*
 import org.leoprover.iotta.Formula.*
@@ -9,7 +9,7 @@ import org.leoprover.iotta.Formula.*
   */
 case class FeasibilityCertificate(retained: Set[NormIndex], selected: Set[NormIndex], output: Set[String],
                                  omittedModels: Vector[Set[String]]) {
-  /** Check the index bounds and evaluate every required formula in the supplied valuations. */
+  /** Check the index bounds and evaluate the feasibility conditions using only the supplied valuations. */
   def verifies(theory: Theory): Boolean = {
     val indices = (1 to theory.norms.size).toSet
     if (!selected.subsetOf(retained) || !retained.subsetOf(indices)) return false
@@ -37,8 +37,8 @@ object FeasibilityCertificate {
   /** The output valuation comes first, then one joint omission valuation with Case
     * or one per omitted index in increasing order otherwise.
     */
-  private[prover] def conditions(theory: Theory, retained: Set[NormIndex],
-                                 selected: Set[NormIndex]): Vector[Vector[Formula]] = {
+  private[iotta] def conditions(theory: Theory, retained: Set[NormIndex],
+                                selected: Set[NormIndex]): Vector[Vector[Formula]] = {
     def norm(i: NormIndex): Norm = theory.norms(i - 1).value
     val input = theory.inputs.map(_.value)
     val heads = selected.toVector.sorted.map(i => norm(i).head)

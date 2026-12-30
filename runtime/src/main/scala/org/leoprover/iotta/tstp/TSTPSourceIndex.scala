@@ -1,8 +1,8 @@
 package org.leoprover.iotta.tstp
 
 import leo.datastructures.TPTP
-import org.leoprover.iotta.prover.{DeniedBody, DeniedGoal, Head, Input, SplitRule, Throughput}
 import org.leoprover.iotta.{Annotated, Formula, Problem}
+import org.leoprover.iotta.calculus.{DeniedBody, DeniedGoal, Head, Input, SplitRule, Throughput}
 
 /** Assigns proof-local identifiers to declarations and records their NXF provenance. */
 private[tstp] final class TSTPSourceIndex(problem: Problem, goal: Annotated[Formula], file: String) {

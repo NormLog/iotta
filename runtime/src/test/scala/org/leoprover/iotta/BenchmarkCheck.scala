@@ -6,9 +6,10 @@ import scala.io.Source
 import scala.jdk.CollectionConverters.*
 import scala.util.Using
 import leo.modules.input.TPTPParser
+import org.leoprover.iotta.calculus.*
+import org.leoprover.iotta.calculus.BooleanInference.*
+import org.leoprover.iotta.prover.Prover
 import org.leoprover.iotta.tstp.TSTP
-import org.leoprover.iotta.prover.*
-import org.leoprover.iotta.prover.BooleanInference.*
 
 /** Checks annotated NXF benchmarks with both set-of-support settings. */
 object BenchmarkCheck {

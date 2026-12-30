@@ -1,6 +1,7 @@
 package org.leoprover.iotta.prover
 
 import org.leoprover.iotta.*
+import org.leoprover.iotta.calculus.*
 import scala.collection.mutable
 
 /** Redundancy checks for norm-indexed split resolution. */

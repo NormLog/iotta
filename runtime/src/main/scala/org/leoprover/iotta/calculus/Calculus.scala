@@ -1,4 +1,5 @@
-package org.leoprover.iotta.prover
+/** Split and Boolean inference rules, derivations and feasibility certificates. */
+package org.leoprover.iotta.calculus
 
 import leo.datastructures.Pretty
 import org.leoprover.iotta.{Clausification, Formula, Literal, Logic, Norm, NormIndex, OutOperator}
@@ -56,7 +57,7 @@ case class Split(side: Side, guard: Set[SelectorLiteral], clause: Set[Literal]) 
 /** An initial split clause with its source rule. A norm's selector identifies the norm. */
 case class InitialClause(split: Split, rule: InitialRule) {
   /** An initial head has a single negative selector on the output side. */
-  private[prover] def isHead: Boolean = {
+  private[calculus] def isHead: Boolean = {
     rule == Head && split.side == Side.Out && split.guard.size == 1 && split.guard.head < 0
   }
 }

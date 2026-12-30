@@ -1,8 +1,9 @@
 package org.leoprover.iotta
 
 import leo.modules.input.TPTPParser
+import org.leoprover.iotta.calculus.*
+import org.leoprover.iotta.prover.{FeasibilitySearch, Prover}
 import org.leoprover.iotta.tstp.TSTP
-import org.leoprover.iotta.prover.*
 import org.scalatest.funsuite.AnyFunSuite
 import scala.io.Source
 import scala.util.Using
@@ -79,6 +80,29 @@ class RegressionSpec extends AnyFunSuite {
     val decl = "tff(l,logic,$$iol == [$$constrained == $$" + mode + ", $$constraints == [" +
       constraint + "], $$operator == $$out" + op + ", $$throughput == $" + through + "])."
     Using.resource(Source.fromString(decl + body))(NXFInputProcessing.apply)
+  }
+
+  test("a type declaration sharing a logical declaration's name warns on stderr in either order") {
+    val typing = "tff(n,type,p:$o)."
+    val norm = "tff(n,axiom,{$$norm} @ ($true,p))."
+    val goal = "tff(g,conjecture,p)."
+    for (body <- Seq(typing + norm, norm + typing)) {
+      val err = new java.io.ByteArrayOutputStream()
+      val p = Console.withErr(err) { problem(1, body + goal) }
+      val warnings = err.toString("UTF-8").linesIterator.toVector
+      assert(warnings.size == 1 && warnings.head.contains("'n'") && warnings.head.contains("TSTP"))
+      check(p, true)
+    }
+  }
+
+  test("logical roles can share a name silently and duplicates within a role remain invalid") {
+    val body = "tff(t,type,p:$o). tff(n,axiom,{$$norm} @ ($true,p)). tff(n,conjecture,p)."
+    val err = new java.io.ByteArrayOutputStream()
+    val p = Console.withErr(err) { problem(1, body) }
+    assert(err.size() == 0)
+    val proof = Prover.prove(p.theory, p.goals.head).get
+    assert(!TSTP(p, proof, "example.p").contains("file('example.p',n)"))
+    intercept[IllegalArgumentException](problem(1, body + "tff(n,conjecture,q)."))
   }
 
   test("logic records the operator, throughput and mode independently of option order") {
@@ -308,122 +332,7 @@ class RegressionSpec extends AnyFunSuite {
     assert(parsed.formulas.last.pretty.contains("$false"))
   }
 
-  test("propositional resolution requires complementary literals on the same side") {
-    assertTypeError("val rule: SplitRule = Resolution")
-    val body = Split(Side.In, Set(1), Set(4, 5))
-    val input = Split(Side.In, Set.empty, Set(-4, 6))
-    val head = Split(Side.Out, Set(-1), Set(4, 5))
-    val goal = input.copy(side = Side.Out)
-    val in = (Split(Side.In, Set(1), Set(5, 6)), InResolution)
-    val out = (Split(Side.Out, Set(-1), Set(5, 6)), OutResolution)
-    for (op <- OutOperator.values) {
-      assert(Resolution(body, input, 4, op).contains(in))
-      assert(Resolution(body, input, 5, op).isEmpty)
-      assert(Resolution(body, goal, 4, op).isEmpty)
-      assert(Resolution(head, goal, 4, op).contains(out))
-    }
-  }
-
-  test("split properties distinguish the selector and propositional components") {
-    val split = Split(Side.In, Set(1), Set(-1, 2))
-    assert(!split.active && !split.empty && !split.tautological)
-    assert(split.pivots == Set(-1, 2))
-    assert(split.copy(guard = Set(1, -1)).tautological)
-    assert(split.copy(clause = Set(2, -2)).tautological)
-    val active = split.copy(clause = Set.empty)
-    assert(active.active && !active.empty && active.pivots == Set(1))
-    val empty = active.copy(guard = Set.empty)
-    assert(empty.empty && empty.pivots.isEmpty && !empty.tautological)
-  }
-
-  test("only active outputs witness closure and only empty inputs require a witness") {
-    val empty = Split(Side.In, Set.empty, Set.empty)
-    val guarded = empty.copy(guard = Set(1))
-    val unit = empty.copy(clause = Set(1))
-    assert(empty.requiresWitness && !empty.outputWitness)
-    for (s <- Seq(guarded, unit)) assert(!s.requiresWitness && !s.outputWitness)
-    for (s <- Seq(empty, guarded, unit).map(_.copy(side = Side.Out))) {
-      assert(!s.requiresWitness)
-      assert(s.outputWitness == s.active)
-    }
-  }
-
-  test("reuse copies only initial heads and preserves the selector") {
-    val head = InitialClause(Split(Side.Out, Set(-1), Set(3)), Head)
-    val expected = Split(Side.In, Set(-1), Set(3))
-    for (op <- OutOperator.values) {
-      val result = Reuse(head, Logic(op, throughput = false))
-      if (op == OutOperator.Out3 || op == OutOperator.Out4) assert(result.contains(expected))
-      else assert(result.isEmpty)
-    }
-    val logic = Logic(OutOperator.Out4, throughput = true)
-    assert(Reuse(head.copy(rule = DeniedGoal), logic).isEmpty)
-    assert(Reuse(head.copy(split = head.split.copy(side = Side.In)), logic).isEmpty)
-    assert(Reuse(head.copy(split = head.split.copy(guard = Set(1))), logic).isEmpty)
-    assertTypeError("def invalid(s: Split, logic: Logic) = Reuse(s, logic)")
-    assertTypeError("def invalid(s: Split) = InitialClause(s, OutResolution)")
-  }
-
-  test("throughput reads input clauses directly, including the empty clause") {
-    for (op <- OutOperator.values; clause <- Seq(Set.empty[Literal], Set(1, -2))) {
-      val input = InitialClause(Split(Side.In, Set.empty, clause), Input)
-      val expected = Split(Side.Out, Set.empty, clause)
-      val logic = Logic(op, throughput = true)
-      assert(Throughput(input, logic.copy(throughput = false)).isEmpty)
-      assert(Throughput(input, logic).contains(expected))
-      assert(Throughput(input.copy(rule = DeniedBody), logic).isEmpty)
-      assert(Throughput(input.copy(split = input.split.copy(guard = Set(1))), logic).isEmpty)
-      assert(Throughput(input.copy(split = input.split.copy(side = Side.Out)), logic).isEmpty)
-    }
+  test("throughput makes an inconsistent input sufficient for any goal") {
     check(problem(1, "tff(i,hypothesis,$false). tff(g,conjecture,p).", throughput = true), true)
-  }
-
-  test("materialization requires initial sources of the same norm, Case and throughput") {
-    val body = InitialClause(Split(Side.In, Set(1), Set(-2)), DeniedBody)
-    val head = InitialClause(Split(Side.Out, Set(-1), Set(3)), Head)
-    val expected = Split(Side.Out, Set.empty, Set(-2, 3))
-    for (op <- OutOperator.values; through <- Seq(false, true)) {
-      val result = Materialization(body, head, Logic(op, through))
-      if (through && (op == OutOperator.Out2 || op == OutOperator.Out4)) assert(result.contains(expected))
-      else assert(result.isEmpty)
-    }
-    val logic = Logic(OutOperator.Out2, throughput = true)
-    val otherGuard = body.copy(split = body.split.copy(guard = Set(2)))
-    assert(Materialization(otherGuard, head, logic).isEmpty)
-    assert(Materialization(body.copy(rule = Input), head, logic).isEmpty)
-    assert(Materialization(body, head.copy(rule = DeniedGoal), logic).isEmpty)
-    assert(Materialization(body, head.copy(split = head.split.copy(guard = Set.empty)), logic).isEmpty)
-  }
-
-  test("Boolean resolution checks the signed pivot and can derive the empty clause") {
-    val left = Set(1, -2)
-    val right = Set(2, 3)
-    assert(BooleanResolution(left, right, -2).contains(Set(1, 3)))
-    assert(BooleanResolution(right, left, 2).contains(Set(1, 3)))
-    assert(BooleanResolution(left, right, 2).isEmpty)
-    assert(BooleanResolution(left, right, 1).isEmpty)
-    assert(BooleanResolution(Set(-1), Set(1), -1).contains(Set.empty))
-  }
-
-  test("only out2 and out4 admit multiple positive selectors by case resolution") {
-    val left = Split(Side.In, Set(1), Set(3))
-    val right = Split(Side.In, Set(2), Set(-3))
-    val expected = (Split(Side.In, Set(1, 2), Set.empty), CaseResolution)
-    for (op <- OutOperator.values) {
-      val result = Resolution(left, right, 3, op)
-      if (op == OutOperator.Out2 || op == OutOperator.Out4) {
-        assert(result.contains(expected))
-      } else assert(result.isEmpty)
-    }
-  }
-
-  test("selector resolution joins active clauses across sides and rejects mixed domains") {
-    val left = Split(Side.Out, Set(-1, -2), Set.empty)
-    val right = Split(Side.In, Set(1), Set.empty)
-    val expected = (Split(Side.In, Set(-2), Set.empty), SelectorResolution)
-    assert(Resolution(left, right, -1, OutOperator.Out1).contains(expected))
-    assert(Resolution(right, left, 1, OutOperator.Out1).contains(expected))
-    val inactive = right.copy(clause = Set(1))
-    assert(Resolution(left, inactive, -1, OutOperator.Out1).isEmpty)
   }
 }

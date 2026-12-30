@@ -1,9 +1,9 @@
-package org.leoprover.iotta.prover
+package org.leoprover.iotta
 
 import org.leoprover.iotta.Formula.*
 import org.scalatest.funsuite.AnyFunSuite
 
-/** Checks propositional model search independently of feasibility certificates. */
+/** Checks satisfiability and the valuations returned for propositional formulas. */
 class ModelFinderSpec extends AnyFunSuite {
   test("the empty conjunction has a model and the empty clause has none") {
     assert(ModelFinder.find(Vector.empty).contains(Set.empty[String]))

@@ -15,12 +15,14 @@ object NXFInputProcessing {
   /** The input uses a construct outside the supported fragment. */
   final class Unsupported(message: String) extends IllegalArgumentException(message)
 
-  /** Parse all declarations. A theory with no conjectures can be queried separately. */
+  /** Parse all declarations. A theory with no conjectures can be queried separately.
+    * Warn on stderr if a type declaration shares its name with a logical declaration.
+    */
   final def apply(source: Source): Problem = {
     val norms = Vector.newBuilder[Annotated[Norm]]
     val inputs = Vector.newBuilder[Annotated[Formula]]
     val goals = Vector.newBuilder[Annotated[Formula]]
-    val names = mutable.Set.empty[(String, String)]
+    val rolesByName = mutable.LinkedHashMap.empty[String, mutable.Set[String]]
     var logic = Option.empty[Annotated[Logic]]
 
     def addLogical(name: String, role: String, f: TFF.Formula): Unit = {
@@ -43,7 +45,8 @@ object NXFInputProcessing {
       case TPTP.CommentEntry(_) => ()
       case TPTP.IncludeEntry(_, _) => throw Unsupported("Includes are unsupported")
       case TPTP.FormulaEntry(entry) =>
-        require(names.add((entry.role, entry.name)), s"Duplicate ${entry.role} name: ${entry.name}")
+        val roles = rolesByName.getOrElseUpdate(entry.name, mutable.Set.empty[String])
+        require(roles.add(entry.role), s"Duplicate ${entry.role} name: ${entry.name}")
         entry match {
           case TPTP.TFFAnnotated(name, role, TFF.Logical(f), _) => addLogical(name, role, f)
           case TPTP.TFFAnnotated(_, "type", TFF.Typing(_, typ), _) if typ.pretty == "$o" => ()
@@ -51,6 +54,11 @@ object NXFInputProcessing {
         }
     }
     val declaration = logic.getOrElse(throw IllegalArgumentException("Expected a logic declaration"))
+    // Type declarations are discarded before TSTP source references are generated.
+    for ((name, roles) <- rolesByName if roles.contains("type") && roles.size > 1) {
+      Console.err.println(s"Warning: Type declaration '$name' shares its name with another declaration. " +
+        "TSTP source references may be ambiguous.")
+    }
     Problem(Theory(declaration, norms.result(), inputs.result()), goals.result())
   }
 

@@ -1,5 +1,7 @@
 package org.leoprover.iotta.prover
 
+import org.leoprover.iotta.SizeAgeQueue
+import org.leoprover.iotta.calculus.*
 import scala.collection.mutable
 
 /** Given-clause resolution over retention literals for skeptical membership. */
